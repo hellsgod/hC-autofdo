@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 hellsgod
+record_workload() {
+ local n=$1 period=${1^^} tmp
+ period=PERIOD_$period; period=${!period}
+ local out="$RUN/perf/perf-$n.data.partial"
+ local -a cmd=(perf record "$PERF_EVENT_OPTION" "$PERF_EVENT" -a -N -b -c "$period" -o "$out" --)
+ case $n in
+ kernel)
+  tmp=$(mktemp -d "$BUILD_ROOT/autofdo-build.XXXXXXXX")
+  echo "Kernel build directory: $tmp"
+  cp -a -- "$KERNEL_ROOT/$KERNEL_VARIANT" "$tmp/source"
+  (cd "$tmp/source"; "${cmd[@]}" /usr/bin/time makepkg -sfc --skipinteg) || { echo "Failed build retained: $tmp"; return 1; }
+  rm -rf -- "$tmp";;
+ llvm) mkdir -p -- "$(dirname -- "$LLVM_BENCH_DIR")"; (cd "$TC_BUILD_DIR"; "${cmd[@]}" ./build-llvm.py --pgo kernel-defconfig --lto thin --install-folder "$LLVM_BENCH_DIR" --targets X86 --distribution-profile kernel);;
+ schbench) local -a args; read -r -a args <<< "$SCHBENCH_ARGS"; "${cmd[@]}" schbench "${args[@]}";;
+ desktop) ENABLE_VULKAN="$DESKTOP_ENABLE_VULKAN" ENABLE_OPENGL="$DESKTOP_ENABLE_OPENGL" VULKAN_SECONDS="$DESKTOP_VULKAN_SECONDS" OPENGL_SECONDS="$DESKTOP_OPENGL_SECONDS" GPU_RESOLUTION="$DESKTOP_GPU_RESOLUTION" ENABLE_NETWORK="$DESKTOP_ENABLE_NETWORK" ENABLE_MEDIA="$DESKTOP_ENABLE_MEDIA" ENABLE_PERSISTENT="$DESKTOP_ENABLE_PERSISTENT" MEDIA_SECONDS="$DESKTOP_MEDIA_SECONDS" MEDIA_HWDEC="$DESKTOP_MEDIA_HWDEC" ENABLE_SMARTGIT="$DESKTOP_ENABLE_SMARTGIT" ENABLE_BRAVE="$DESKTOP_ENABLE_BRAVE" ENABLE_WRITER="$DESKTOP_ENABLE_WRITER" ENABLE_DRAW="$DESKTOP_ENABLE_DRAW" DURATION="$DESKTOP_DURATION" "${cmd[@]}" bash "$DESKTOP_SCRIPT" run;;
+ esac
+ [[ -s $out ]] || return 1; mv -- "$out" "$RUN/perf/perf-$n.data"
+}
+
+# Non-invasive check for the supported v0.6/v0.7 desktop workload.
+desktop_check() {
+ local d=${WORKDIR:-$HOME/.local/share/hc-desktop-workload} c
+ local -a deps=(tar zstd rg setsid dbus-run-session flock python3)
+ [[ -f $d/.hc-workload-owned && -d $d/data ]] || die 'Desktop dataset missing: run prepare-all'
+ if [[ ${ENABLE_APPLICATIONS:-true} == true ]]; then
+  deps+=(dolphin kate konsole)
+  [[ -n ${WAYLAND_DISPLAY:-} ]] || die 'Plasma Wayland session required'
+  if [[ ${ENABLE_KWIN:-true} == true ]]; then
+   c=$(command -v qdbus6 || command -v qdbus) || die 'Missing qdbus6'
+   "$c" org.kde.KWin /Scripting >/dev/null || die 'KWin scripting unavailable'
+  fi
+ fi
+ if [[ ${ENABLE_INPUT:-true} == true ]]; then
+  deps+=(ydotool)
+  pgrep -u "$UID" -x ydotoold >/dev/null || echo 'WARNING: user ydotoold not detected; verify daemon/socket access'
+ fi
+ if [[ ${ENABLE_HEAVY_APPLICATIONS:-true} == true ]]; then
+  [[ -d $d/heavy ]] || die 'Run prepare-all first'
+  if [[ $DESKTOP_ENABLE_BRAVE == true ]]; then
+   c=${BRAVE_BIN:-brave}; if [[ $c == brave ]] && ! command -v brave >/dev/null; then c=brave-browser; fi
+   deps+=("$c"); [[ -s $d/heavy/web/page0.html ]] || die 'Missing browser dataset'
+  fi
+  if [[ $DESKTOP_ENABLE_WRITER == true || $DESKTOP_ENABLE_DRAW == true ]]; then deps+=("${LIBREOFFICE_BIN:-libreoffice}"); fi
+  [[ $DESKTOP_ENABLE_WRITER != true || -s $d/heavy/document.odt ]] || die 'Missing Writer dataset'
+  [[ $DESKTOP_ENABLE_DRAW != true || -s $d/heavy/document.odg ]] || die 'Missing Draw dataset'
+  if [[ $DESKTOP_ENABLE_SMARTGIT == true ]]; then deps+=("${SMARTGIT_BIN:-smartgit}"); [[ -d $d/heavy/hc-workload-smartgit ]] || die 'Missing SmartGit dataset'; fi
+ fi
+ [[ $DESKTOP_ENABLE_NETWORK != true ]] || deps+=(curl)
+ if [[ $DESKTOP_ENABLE_MEDIA == true ]]; then deps+=("${MPV_BIN:-mpv}"); [[ -s $d/media/1080.mp4 && -s $d/media/2160.mp4 ]] || die 'Run prepare-all first'; fi
+ [[ $DESKTOP_ENABLE_VULKAN != true ]] || deps+=(vkmark stdbuf)
+ [[ $DESKTOP_ENABLE_OPENGL != true ]] || deps+=(glmark2-wayland stdbuf)
+ for c in "${deps[@]}"; do command -v "$c" >/dev/null || die "Missing desktop command: $c"; done
+}

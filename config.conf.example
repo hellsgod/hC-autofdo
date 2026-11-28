@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 hellsgod
+# Copy to config.conf and adjust. Trusted Bash syntax.
+# KERNEL_ROOT="$HOME/linux-hC"
+# KERNEL_VARIANT=linux-hC-rc
+# LLVM_DIR="$HOME/clang24" # or /usr if compatible tools installed
+# EXPECTED_KERNEL_SUFFIX=-profile
+# DESKTOP_ENABLE_SMARTGIT=true
+# BUILD_ROOT="$HOME/build" # create directory first; disk-backed recommended with <=32 GiB RAM
+# PERIOD_DESKTOP=100009 # default; lower only if recording quality permits
