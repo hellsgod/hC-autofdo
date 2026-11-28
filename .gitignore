@@ -5,6 +5,7 @@
 /build/
 /vmlinux.unstripped
 /.lock
+/vmlinux
 *.afdo
 *.data
 *.partial
