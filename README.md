@@ -307,3 +307,37 @@ Labels are the exact suffixes of `analysis/profile-stats-LABEL.tsv`: workload na
 Outputs: `comparison.txt` (global metrics, context differences and top changes), `comparison.tsv` (all matching functions), and `comparison.json` (schema version 1, context, metrics and matching rows). Positive rank change means moving towards rank 1. Missing ranks are blank/null. Shares are recalculated from integer sample weights. Jaccard is intersection/union of positive-weight names; weighted overlap is the sum of minimum normalized weights; Top-20 overlap counts shared names. Filters are case-sensitive Python regular expressions and do not renormalize shares or alter global metrics. Context is read as data, not sourced as shell code. Missing metadata is unknown, not evidence of identical conditions. Merge weights are read from the matching summary where available. Differences in relative weights are not performance measurements. JSON includes recording context and run names; review before sharing.
 
 Since v0.7.1, context output distinguishes unknown information from fields not applicable to the selected profile. Merge weights and recording quality are displayed per workload. JSON schema 1 retains its existing fields and adds `context_status` (per field and side: `known`, `unknown`, `not_applicable`) and `not_applicable_context`; `unknown_context` excludes non-applicable sides. When merge membership cannot be established from a summary, workload applicability remains conservative. `new` and `missing` refer only to positive-weight profile presence, not kernel source availability.
+
+### Subsystem analysis (v0.8)
+
+After `all`, `resume`, `merge`, `analyze` or `profile-stats`, the tool attempts
+source-tree attribution of all available function-statistics TSVs. Set
+`GENERATE_SUBSYSTEM_STATS=false` in config.conf to disable automatic analysis.
+Manual analysis remains available:
+
+```bash
+./autofdo.sh subsystems runs/<run-directory>
+```
+
+Requires the matching unstripped vmlinux, recorded Build ID, readelf, and
+`llvm-nm` and `llvm-symbolizer` in the configured LLVM toolchain. No additional
+Python packages are required. `AUTOFDO_CONVERT_LLVM_DIR` can override the saved
+LLVM directory for manual analysis. Automatic failure is nonfatal.
+
+Exact text symbol names are matched in one batch across all profiles. DWARF
+StartFileName is preferred over FileName. Recognized kernel source paths are
+classified by directory, with specific prefixes taking priority. All candidate
+addresses must resolve to the same subsystem for a duplicate name to be assigned.
+Conflicting subsystems are Ambiguous; missing symbols or incomplete source
+information are Unclassified. No suffix stripping or name heuristics are used.
+Source paths outside recognized versioned Linux trees or relative kernel paths
+are conservatively unclassified. Directory categories are not runtime call-stack
+attribution, CPU time or performance measurements.
+
+Outputs: `analysis/subsystems-LABEL.{txt,tsv,json}`; JSON includes per-function
+status, candidate addresses and paths. All weights, including unresolved ones,
+remain in the denominator. `analysis/subsystem-map.json` caches mappings within
+one run, keyed by Build ID, mapping schema and symbolizer version; additional
+profile names are resolved on demand. Delete this cache to force a fresh mapping.
+Existing profile comparisons are unchanged; subsystem comparison is not yet
+integrated into the compare command.

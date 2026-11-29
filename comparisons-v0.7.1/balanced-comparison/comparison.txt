@@ -1,0 +1,121 @@
+Profile comparison: 7.3.6-1-hC-mobile-profile_20261128-183149.YPHa8f-Laptop [balanced] vs 7.4.0-rc4-1-hC-rc-profile_20261129-115838.S8jAAK-Surface [balanced]
+Relative LLVM sample weights, not CPU time or performance.
+Global metrics (unfiltered):
+functions_a: 4225
+functions_b: 4457
+total_weight_a: 8104651010
+total_weight_b: 36875200640
+common: 3309
+new: 1148
+missing: 916
+jaccard_pct: 61.585706
+weighted_overlap_pct: 53.034087
+top20_overlap: 7
+top20_size_a: 20
+top20_size_b: 20
+top20_share_a_pct: 36.198461
+top20_share_b_pct: 41.138629
+
+Recording context differences (not controlled comparisons):
+PERF_EVENT: RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k -> br_inst_retired.near_taken:k
+PERF_EVENT_OPTION: --pfm-events -> -e
+PERIOD_DESKTOP: 100009 -> 250009
+SCHBENCH_ARGS: -m 2 -t 8 -F 1024 -n 2 -s 2000 -r 270 -> -m 2 -t 2 -F 1024 -n 2 -s 2000 -r 270
+build_id: a4f2af2629f82f293379985bede006ba0b55f3a0 -> 61ee6fef948154b32a6e79c9a7d29bbdfa061e75
+cpu: AMD Ryzen 7 8845HS w/ Radeon 780M Graphics -> Intel(R) Core(TM) i7-7660U CPU @ 2.50GHz
+kernel: 7.3.6-1-hC-mobile-profile -> 7.4.0-rc4-1-hC-rc-profile
+
+Actual profile merge weights (factor / actual % / target %):
+Workload / field	A	B
+schbench	53 / 29.995 / 30.000	455 / 29.994 / 30.000
+desktop	16 / 70.005 / 70.000	32 / 70.006 / 70.000
+
+Recording quality per workload:
+Workload / field	A	B
+schbench / perf samples	182773	28996
+schbench / THROTTLE	16	0
+schbench / UNTHROTTLE	16	0
+schbench / LOST records	0	0
+schbench / LOST_SAMPLES records	0	0
+schbench / THROTTLE per million samples	87.54	0.00
+schbench [A] WARNING: throttling or losses reported; counts do not establish missing-sample fraction.
+desktop / perf samples	1431366	1134547
+desktop / THROTTLE	78	40
+desktop / UNTHROTTLE	78	40
+desktop / LOST records	0	0
+desktop / LOST_SAMPLES records	0	0
+desktop / THROTTLE per million samples	54.49	35.26
+desktop [A] WARNING: throttling or losses reported; counts do not establish missing-sample fraction.
+desktop [B] WARNING: throttling or losses reported; counts do not establish missing-sample fraction.
+Not applicable context: PERIOD_KERNEL, PERIOD_LLVM
+Status refers to profile presence, not kernel source availability.
+Unknown context: none among tracked fields
+Filter: None; matching functions: 5373
+Matching share: 100.000000% -> 100.000000%
+
+Largest absolute changes (percentage points):
+Function	Rank A	Rank B	Share A (%)	Share B (%)	Delta (pp)	Status
+do_sys_poll	57	2	0.344163	4.573308	+4.229145	common
+do_syscall_64	17	1	0.926972	4.609200	+3.682229	common
+ZSTD_compressBlock_doubleFast	-	5	0.000000	2.845559	+2.845559	new
+ZSTD_decompressSequences	-	6	0.000000	2.705044	+2.705044	new
+nap_fpu_select	3	7	3.989961	2.157405	-1.832556	common
+psi_group_change	4	16	2.854380	1.159558	-1.694822	common
+nap_avx512_learn	8	-	1.604694	0.000000	-1.604694	missing
+prandom_u32_state	60	8	0.330339	1.838095	+1.507755	common
+__fget_files	113	9	0.194797	1.681067	+1.486269	common
+do_sysinfo	-	12	0.000000	1.373481	+1.373481	new
+ZSTD_encodeSequences	-	13	0.000000	1.307584	+1.307584	new
+x64_sys_call	81	10	0.282636	1.515535	+1.232899	common
+__update_load_avg_se	1	3	5.217220	4.062174	-1.155045	common
+eventfd_write	652	17	0.011294	1.115087	+1.103792	common
+link_path_walk	11	99	1.253152	0.192951	-1.060202	common
+update_load_avg	2	4	4.262038	3.274251	-0.987787	common
+sched_balance_rq	10	55	1.387342	0.411047	-0.976294	common
+vfs_read	85	15	0.257127	1.220457	+0.963331	common
+ksys_write	258	19	0.062806	0.996480	+0.933674	common
+__zap_vma_range	7	23	1.640710	0.768552	-0.872158	common
+
+Top 20 new functions:
+ZSTD_compressBlock_doubleFast	+2.845559 pp
+ZSTD_decompressSequences	+2.705044 pp
+do_sysinfo	+1.373481 pp
+ZSTD_encodeSequences	+1.307584 pp
+nap_avx2_learn	+0.632670 pp
+nr_blockdev_pages	+0.611997 pp
+HUF_buildCTable_wksp	+0.531003 pp
+lru_cast_ring_min	+0.458835 pp
+si_swapinfo	+0.356711 pp
+nap_avx2_forward	+0.334862 pp
+HUF_decompress4X1_usingDTable_internal	+0.279049 pp
+FSE_buildCTable_wksp	+0.272661 pp
+ZSTD_buildSequencesStatistics	+0.264099 pp
+HUF_compress1X_usingCTable_internal	+0.223235 pp
+btrfs_buffered_write	+0.221052 pp
+__x64_sys_sysinfo	+0.180047 pp
+HIST_count_parallel_wksp	+0.141512 pp
+ZSTD_buildFSETable	+0.129308 pp
+FSE_compress_usingCTable	+0.116819 pp
+shrink_folio_list	+0.111996 pp
+
+Top 20 missing functions:
+nap_avx512_learn	-1.604694 pp
+ext4_block_write_begin	-0.459809 pp
+ext4_es_lookup_extent	-0.309596 pp
+ext4_da_get_block_prep	-0.295206 pp
+__es_remove_extent	-0.248391 pp
+__es_insert_extent	-0.214088 pp
+ext4_es_insert_delayed_extent	-0.205704 pp
+ext4_da_write_begin	-0.198499 pp
+nap_avx512_forward	-0.163029 pp
+folio_alloc_buffers	-0.147131 pp
+block_commit_write	-0.120288 pp
+ext4_bio_write_folio	-0.107463 pp
+ext4_da_write_end	-0.101165 pp
+__unmap_range	-0.095414 pp
+block_invalidate_folio	-0.093469 pp
+amdv1_map_range	-0.090828 pp
+__map_range_leaf	-0.087429 pp
+walk_system_ram_range	-0.066747 pp
+ext4_has_free_clusters	-0.064670 pp
+ext4_finish_bio	-0.061841 pp

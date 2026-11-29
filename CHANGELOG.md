@@ -1,3 +1,9 @@
+## v0.8
+
+- Add conservative DWARF source-tree subsystem attribution and per-profile TXT/TSV/JSON reports.
+- Batch exact symbol resolution and cache mappings by Build ID within each run.
+- Add optional automatic analysis and standalone `subsystems RUN` command.
+
 ## v0.7.1
 
 - Format comparison context as per-workload tables; distinguish unknown and not applicable fields.
