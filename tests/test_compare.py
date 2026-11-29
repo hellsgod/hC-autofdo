@@ -24,4 +24,11 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(rows[0]['delta_pp'],-50)
         self.assertEqual(f['share_a_pct'],75)
         self.assertEqual(rows[0]['rank_change'],-1)
+    def test_context_applicability(self):
+        ctx={'merge_weights': {'desktop': {}}, 'PERIOD_DESKTOP': '100009'}
+        self.assertEqual(c.context_status(ctx,'balanced','PERIOD_KERNEL'),'not_applicable')
+        self.assertEqual(c.context_status(ctx,'balanced','PERIOD_DESKTOP'),'known')
+        self.assertEqual(c.context_status({},'merged','PERIOD_KERNEL'),'unknown')
+        self.assertEqual(c.context_status({},'desktop','merge_weights'),'not_applicable')
+        self.assertEqual(c.context_status({'recording_quality': {'desktop': None}},'desktop','recording_quality'),'unknown')
 if __name__=='__main__': unittest.main()

@@ -1,3 +1,9 @@
+## v0.7.1
+
+- Format comparison context as per-workload tables; distinguish unknown and not applicable fields.
+- Add per-side context status to JSON; clarify profile presence and empty function lists.
+- Keep comparison calculations, TSV format, recording, conversion and merging unchanged.
+
 ## v0.7
 
 - Add read-only offline profile comparison, global similarity metrics, regex filters, context differences and TXT/TSV/JSON exports.

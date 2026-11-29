@@ -68,6 +68,67 @@ def context(run, label):
     return result
 
 
+def applicable(ctx, label, key):
+    weights = ctx.get('merge_weights')
+    active = {label} if label in WORKLOADS else set(weights) if weights else set(WORKLOADS)
+    if key in ('configured_weights', 'merge_weights'):
+        return label not in WORKLOADS
+    if key.startswith('PERIOD_'):
+        return key[7:].lower() in active
+    if key == 'SCHBENCH_ARGS':
+        return 'schbench' in active
+    if key.startswith('DESKTOP_'):
+        return 'desktop' in active
+    return True
+
+
+def context_status(ctx, label, key):
+    if not applicable(ctx, label, key):
+        return 'not_applicable'
+    value = ctx.get(key)
+    if value is None or (isinstance(value, dict) and any(v is None for v in value.values())):
+        return 'unknown'
+    return 'known'
+
+
+def context_lines(ca, cb, la, lb, differences, statuses):
+    def cell(ctx, side, key):
+        state = statuses[key][side]
+        if state == 'not_applicable': return 'Not applicable'
+        value = ctx.get(key)
+        return 'Unknown' if value is None else str(value)
+    lines = ['Recording context differences (not controlled comparisons):']
+    special = {'merge_weights', 'configured_weights', 'recording_quality'}
+    for key in differences:
+        if key not in special:
+            lines.append(f'{key}: {cell(ca, "a", key)} -> {cell(cb, "b", key)}')
+    for key, heading in [('configured_weights', 'Configured recording weights (run snapshot)'), ('merge_weights', 'Actual profile merge weights (factor / actual % / target %)'), ('recording_quality', 'Recording quality per workload')]:
+        if key not in differences: continue
+        lines += ['', heading + ':', 'Workload / field\tA\tB']
+        def val(ctx, label, n, field=None):
+            if not applicable(ctx, label, key): return 'Not applicable'
+            if key != 'configured_weights' and not applicable(ctx, label, 'PERIOD_'+n.upper()): return 'Not applicable'
+            entry = (ctx.get(key) or {}).get(n)
+            if entry is None: return 'Unknown'
+            if key == 'merge_weights': return f"{entry['factor']} / {entry['actual_pct']:.3f} / {entry['target_pct']:.3f}"
+            if key == 'recording_quality':
+                match = re.search(r'(?:^|[;\n])\s*'+re.escape(field)+r':\s*([^;\n]+)', entry)
+                return match[1] if match else 'Unknown'
+            return str(entry)
+        for n in WORKLOADS:
+            if key != 'configured_weights' and not any(applicable(c,l,'PERIOD_'+n.upper()) for c,l in [(ca,la),(cb,lb)]): continue
+            fields = ['perf samples','THROTTLE','UNTHROTTLE','LOST records','LOST_SAMPLES records','THROTTLE per million samples'] if key == 'recording_quality' else [None]
+            for field in fields:
+                lines.append(f'{n + (" / "+field if field else "")}\t{val(ca,la,n,field)}\t{val(cb,lb,n,field)}')
+            if key == 'recording_quality':
+                for side, ctx in [('A',ca),('B',cb)]:
+                    entry = (ctx.get(key) or {}).get(n) or ''
+                    for warning in entry.splitlines():
+                        if warning.startswith('WARNING:') or ': reported lost samples:' in warning: lines.append(f'{n} [{side}] {warning}')
+    if not differences: lines.append('None among tracked fields')
+    return lines
+
+
 def compare(a, b, pattern=None):
     ta, tb = sum(a.values()), sum(b.values())
     ra = {n:i for i,n in enumerate(sorted(a,key=lambda n:(-a[n],n)),1)}
@@ -97,15 +158,19 @@ def main():
     metrics,rows,filtered=compare(a,b,re.compile(args.filter) if args.filter is not None else None)
     ca,cb=context(args.run_a,la),context(args.run_b,lb)
     differences={k:{'a':ca.get(k),'b':cb.get(k)} for k in sorted(ca.keys()|cb.keys()) if ca.get(k)!=cb.get(k)}
-    unknown=[k for k in sorted(ca.keys()|cb.keys()) if ca.get(k) is None or cb.get(k) is None]
-    data=dict(schema_version=1,profile_a={'run':args.run_a.name,'label':la,'context':ca},profile_b={'run':args.run_b.name,'label':lb,'context':cb},metrics=metrics,filter=args.filter,filtered=filtered,context_differences=differences,unknown_context=unknown,functions=rows)
+    keys = sorted(ca.keys() | cb.keys() | {'PERIOD_'+n.upper() for n in WORKLOADS} | {'SCHBENCH_ARGS'})
+    statuses = {k: {'a': context_status(ca,la,k), 'b': context_status(cb,lb,k)} for k in keys}
+    unknown = [k for k in keys if 'unknown' in statuses[k].values()]
+    na = [k for k in keys if 'not_applicable' in statuses[k].values()]
+    data=dict(schema_version=1,profile_a={'run':args.run_a.name,'label':la,'context':ca},profile_b={'run':args.run_b.name,'label':lb,'context':cb},metrics=metrics,filter=args.filter,filtered=filtered,context_differences=differences,unknown_context=unknown,not_applicable_context=na,context_status=statuses,functions=rows)
     lines=[f'Profile comparison: {args.run_a.name} [{la}] vs {args.run_b.name} [{lb}]','Relative LLVM sample weights, not CPU time or performance.','Global metrics (unfiltered):']
     lines += [f'{k}: {v:.6f}' if isinstance(v,float) else f'{k}: {v}' for k,v in metrics.items()]
-    lines += ['','Recording context differences (not controlled comparisons):']+[f'{k}: {v["a"]} -> {v["b"]}' for k,v in differences.items()]
+    lines += [''] + context_lines(ca,cb,la,lb,differences,statuses)
+    lines += ['Not applicable context: '+(', '.join(na) or 'none'), 'Status refers to profile presence, not kernel source availability.']
     lines += ['Unknown context: '+(', '.join(unknown) or 'none among tracked fields'),f'Filter: {args.filter!r}; matching functions: {filtered["functions"]}',f'Matching share: {filtered["share_a_pct"]:.6f}% -> {filtered["share_b_pct"]:.6f}%','', 'Largest absolute changes (percentage points):','Function\tRank A\tRank B\tShare A (%)\tShare B (%)\tDelta (pp)\tStatus']
     for r in rows[:20]: lines.append(f'{r["function"]}\t{r["rank_a"] or "-"}\t{r["rank_b"] or "-"}\t{r["share_a_pct"]:.6f}\t{r["share_b_pct"]:.6f}\t{r["delta_pp"]:+.6f}\t{r["status"]}')
     for status in ('new','missing'):
-        lines += ['',f'Top 20 {status} functions:']+[f'{r["function"]}\t{r["delta_pp"]:+.6f} pp' for r in [r for r in rows if r['status']==status][:20]]
+        lines += ['',f'Top 20 {status} functions:']+([f'{r["function"]}\t{r["delta_pp"]:+.6f} pp' for r in [r for r in rows if r['status']==status][:20]] or ['None'])
     report='\n'.join(lines)+'\n'
     out=args.output.resolve()
     for run in (args.run_a.resolve(),args.run_b.resolve()):
