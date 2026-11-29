@@ -227,7 +227,8 @@ Synthetic data is stored in `~/.local/share/hc-desktop-workload` by default. The
 | `record WORKLOAD [RUN]` | Record an individual workload. |
 | `resume RUN` | Continue an existing run, skipping completed recordings, conversions and merges. |
 | `convert RUN` | Convert recordings into individual LLVM profiles. |
-| `analyze RUN` | Generate recording quality statistics. |
+| `analyze RUN` | Generate recording quality and individual profile statistics. |
+| `profile-stats RUN` | Analyze existing individual and merged profiles without recording or merging. |
 | `merge RUN [--preset NAME]` | Merge existing individual profiles using the saved or explicitly selected weights. |
 
 New runs and `check` accept `--preset NAME`. Use a new run to replace a recording. For example, to create an additional balanced profile from an existing development run:
@@ -247,6 +248,20 @@ I added recording quality analysis because a successfully converted profile alon
 Each recording produces raw `logs/perf-stats-WORKLOAD.txt`, stderr and a compact `analysis/perf-stats-WORKLOAD.txt`. Profile summaries include raw perf sample counts, THROTTLE and UNTHROTTLE records, LOST records, LOST_SAMPLES records and per-event reported losses where available.
 
 Throttling events per million samples are a diagnostic ratio, not a missing-sample percentage. A LOST record may represent multiple missing events. LLVM function sample weights are distinct from raw perf sample counts. Warnings do not automatically invalidate a profile.
+
+### Function-level profile analysis
+
+I use function-level statistics to understand how different workloads and merge weights shape the resulting profiles. Each merge includes the top 20 functions of its selected individual profiles and the actual merged profile in its summary.
+
+The `analysis/` directory contains `profile-stats-WORKLOAD.txt` and `profile-stats-WORKLOAD.tsv` for individual profiles, and corresponding files named after each merged preset (or `merged` for legacy unnamed profiles). The text reports include cumulative shares for the top 5, 10 and 20. The TSV files contain every positive-weight function, ranked by descending LLVM sample weight, with columns `rank`, `function`, `samples` and `share_pct`. Duplicate top-level function names are aggregated; nested inline records are not counted separately. Shares use the sum of top-level LLVM sample weights, not raw perf samples or measured CPU time.
+
+To analyze existing profiles, including older runs, without recording or merging again:
+
+```bash
+./autofdo.sh profile-stats runs/<run-directory>
+```
+
+This regenerates standalone statistics for available profiles without rewriting existing summaries or AFDO files. The complete run directory and a compatible LLVM toolchain are required. A manual merge also produces the new summary and statistics. Differences in function weights are not evidence of a performance improvement by themselves.
 
 ### Sampling period tuning
 

@@ -1,3 +1,10 @@
+## v0.6
+
+- Add top-20 function analysis and cumulative top-5/10/20 shares for individual and merged profiles.
+- Export complete positive-weight function statistics as TSV.
+- Add offline `profile-stats RUN` command for existing runs.
+- Preserve local vmlinux archive directory in .gitignore.
+
 ## v0.5.2
 
 - Add GPL-3.0-or-later licensing, SPDX identifiers and copyright notices.

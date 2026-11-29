@@ -76,7 +76,7 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  resolve_settings
  select_names
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
-case $cmd in help|-h|--help) echo 'Usage: autofdo.sh check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
+case $cmd in help|-h|--help) echo 'Usage: autofdo.sh check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
 check_kernel(){
  [[ -z $EXPECTED_KERNEL_SUFFIX || $(uname -r) == *"$EXPECTED_KERNEL_SUFFIX" ]] || die "Wrong kernel: $(uname -r)"
@@ -115,14 +115,14 @@ new_run(){
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v0.5.2"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v0.6"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
-load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
+load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
 case $cmd in
  all) new_run;;
  record) n=${1:-}; [[ " ${ALL_NAMES[*]} " == *" $n "* && -n $n ]] || die 'Unknown workload'; if [[ $# == 2 ]]; then load_run "$2"; else new_run; fi; active "$n" || die "Workload disabled: $n";;
- resume|convert|analyze|merge) load_run "${1:?Run directory required}";;
+ resume|convert|analyze|profile-stats|merge) load_run "${1:?Run directory required}";;
  *) die 'Unknown command';;
 esac
 DESKTOP_SCRIPT="$RUN/desktop-workload.sh"
@@ -154,7 +154,7 @@ stats_one(){
 }
 record_one(){ local n=$1; [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'; record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"; stats_one "$n"; }
 convert_one(){ local n=$1; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$n.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$n.afdo.partial ]]; mv "$RUN/profiles/$n.afdo.partial" "$RUN/profiles/$n.afdo"; }
-analyze_one(){ local n=$1; stats_one "$n"; "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"; mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"; }
+analyze_one(){ local n=$1; stats_one "$n"; "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"; mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"; python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$n"; }
 merge(){ python3 "$BASE/scripts/merge.py" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$MERGE_LABEL"; }
 case $cmd in
  all|resume|record)
@@ -179,4 +179,24 @@ case $cmd in all|resume|merge)
   read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP <<< "$RELEASE_BALANCED_WEIGHTS"
   select_names; MERGE_LABEL=balanced; merge_if_needed
  fi;; esac
+if [[ $cmd == profile-stats ]]; then
+ found=0
+ for n in "${ALL_NAMES[@]}"; do
+  [[ -s $RUN/profiles/$n.afdo ]] || continue
+  found=1
+  "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"
+  mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"
+  python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$n"
+ done
+ for p in "$RUN"/hC.afdo "$RUN"/hC-*.afdo; do
+  [[ -s $p ]] || continue
+  found=1
+  label=${p##*/}; label=${label%.afdo}; label=${label#hC}; label=${label#-}; label=${label:-merged}
+  raw="$RUN/analysis/profile-$label.txt"
+  "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$p" > "$raw.partial"
+  mv "$raw.partial" "$raw"
+  python3 "$BASE/scripts/profile_stats.py" "$raw" "$RUN/analysis/profile-stats-$label"
+ done
+ (( found )) || die "No converted profiles found"
+fi
 echo "Finished: $RUN"
