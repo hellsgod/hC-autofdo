@@ -291,3 +291,17 @@ You are free to use, modify and redistribute this project under the terms of the
 The license applies to the project source code, configuration files and documentation, including the older desktop workload scripts. External programs remain subject to their respective licenses.
 
 See the [LICENSE](LICENSE) file for the full license terms.
+
+### Offline profile comparison (v0.7)
+
+Compare existing v0.6 TSV statistics without perf, LLVM, root privileges or the original binaries. Input runs can be anywhere, including archived runs. No input files are changed. Specify a new output directory outside both runs:
+
+```bash
+./autofdo.sh compare runs/run-a runs/run-b --preset balanced --output comparisons/a-b
+./autofdo.sh compare runs/run-a runs/run-a --profile-a development --profile-b balanced --output comparisons/presets
+./autofdo.sh compare runs/run-a runs/run-b --preset desktop --filter '^nap_' --output comparisons/nap
+```
+
+Labels are the exact suffixes of `analysis/profile-stats-LABEL.tsv`: workload names, merged preset names, or `merged` for legacy unnamed profiles. `--profile-a` and `--profile-b` override `--preset` independently. The default label is `balanced`. No automatic legacy preset inference is performed.
+
+Outputs: `comparison.txt` (global metrics, context differences and top changes), `comparison.tsv` (all matching functions), and `comparison.json` (schema version 1, context, metrics and matching rows). Positive rank change means moving towards rank 1. Missing ranks are blank/null. Shares are recalculated from integer sample weights. Jaccard is intersection/union of positive-weight names; weighted overlap is the sum of minimum normalized weights; Top-20 overlap counts shared names. Filters are case-sensitive Python regular expressions and do not renormalize shares or alter global metrics. Context is read as data, not sourced as shell code. Missing metadata is unknown, not evidence of identical conditions. Merge weights are read from the matching summary where available. Differences in relative weights are not performance measurements. JSON includes recording context and run names; review before sharing.

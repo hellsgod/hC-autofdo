@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 hellsgod
+import importlib.util
+import pathlib
+import re
+import unittest
+spec=importlib.util.spec_from_file_location('compare',pathlib.Path(__file__).resolve().parents[1]/'scripts/compare.py')
+c=importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+class CompareTests(unittest.TestCase):
+    def test_scaled(self):
+        m,rows,_=c.compare({'a':2,'b':1},{'a':20,'b':10})
+        self.assertAlmostEqual(m['weighted_overlap_pct'],100)
+        self.assertEqual(m['jaccard_pct'],100)
+        self.assertTrue(all(r['delta_pp']==0 for r in rows))
+    def test_disjoint(self):
+        m,rows,_=c.compare({'a':1},{'b':1})
+        self.assertEqual(m['weighted_overlap_pct'],0)
+        self.assertEqual(m['jaccard_pct'],0)
+        self.assertEqual({r['status'] for r in rows},{'new','missing'})
+    def test_filter(self):
+        a,b={'a':3,'b':1},{'a':1,'b':3}
+        m,rows,f=c.compare(a,b,re.compile('^a$'))
+        self.assertEqual(m['weighted_overlap_pct'],50)
+        self.assertEqual(rows[0]['delta_pp'],-50)
+        self.assertEqual(f['share_a_pct'],75)
+        self.assertEqual(rows[0]['rank_change'],-1)
+if __name__=='__main__': unittest.main()

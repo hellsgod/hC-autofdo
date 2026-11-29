@@ -10,3 +10,5 @@
 *.data
 *.partial
 __pycache__/
+
+/comparisons/

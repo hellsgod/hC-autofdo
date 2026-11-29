@@ -1,3 +1,8 @@
+## v0.7
+
+- Add read-only offline profile comparison, global similarity metrics, regex filters, context differences and TXT/TSV/JSON exports.
+- Support legacy unnamed profiles through explicit `merged` label. Recording, conversion and merging unchanged.
+
 ## v0.6
 
 - Add top-20 function analysis and cumulative top-5/10/20 shares for individual and merged profiles.
