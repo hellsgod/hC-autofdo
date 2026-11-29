@@ -1,3 +1,9 @@
+## v0.8.1
+
+- Refine source-path categories and align text reports.
+- Invalidate old mapping caches (schema 2) and print cache counts.
+- Add optional validated, unfiltered subsystem comparisons to compare.
+
 ## v0.8
 
 - Add conservative DWARF source-tree subsystem attribution and per-profile TXT/TSV/JSON reports.

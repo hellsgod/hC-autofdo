@@ -341,3 +341,17 @@ one run, keyed by Build ID, mapping schema and symbolizer version; additional
 profile names are resolved on demand. Delete this cache to force a fresh mapping.
 Existing profile comparisons are unchanged; subsystem comparison is not yet
 integrated into the compare command.
+
+### Subsystem refinements (v0.8.1)
+
+Subsystem reports use aligned text columns, descriptive English labels and
+more specific source-path categories for kernel core and library code.
+Mapping schema 2 invalidates older caches; rerun `subsystems RUN` to refresh.
+The command prints cached and newly requested function counts.
+`compare` automatically includes an unfiltered subsystem comparison when both
+runs have matching schema-2 reports with the correct Build ID, profile label
+and exact function weights. Otherwise it reports why subsystem comparison is
+unavailable and still produces the original function comparison. No LLVM tools
+are needed for comparison. The additional `subsystem-comparison.tsv` and JSON
+`subsystem_comparison` field include unresolved categories and percentage-point
+changes. Source attribution is not CPU time or measured performance.

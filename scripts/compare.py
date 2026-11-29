@@ -145,6 +145,32 @@ def compare(a, b, pattern=None):
     return metrics, selected, dict(functions=len(selected),share_a_pct=sum(r['share_a_pct'] for r in selected),share_b_pct=sum(r['share_b_pct'] for r in selected))
 
 
+def subsystem_comparison(run_a, run_b, la, lb, a, b, ca, cb):
+    # Never compare stale reports or different classification schemas.
+    reports = []
+    for run, label, counts, ctx in ((run_a,la,a,ca),(run_b,lb,b,cb)):
+        try:
+            d = json.loads((run/'analysis'/f'subsystems-{label}.json').read_text())
+            if d['schema'] != 2 or not ctx['build_id'] or d['build_id'] != ctx['build_id'] or d['profile'] != label:
+                raise ValueError('schema, profile or Build ID mismatch')
+            if {n:e['samples'] for n,e in d['functions'].items()} != counts:
+                raise ValueError('stale profile weights')
+            groups = {}
+            for e in d['functions'].values():
+                k=e['subsystem']; groups[k]=groups.get(k,0)+e['samples']
+            covered=sum(e['samples'] for e in d['functions'].values() if e['status'] in ('unique','same_subsystem'))
+            reports.append((groups,100*covered/sum(counts.values())))
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            return dict(status='unavailable',reason=f'{run.name} [{label}]: {exc}; run subsystems again')
+    (ga,qa),(gb,qb)=reports
+    rows=[]
+    for k in sorted(ga.keys()|gb.keys()):
+        x,y=ga.get(k,0),gb.get(k,0); pa,pb=100*x/sum(a.values()),100*y/sum(b.values())
+        rows.append(dict(subsystem=k,samples_a=x,samples_b=y,share_a_pct=pa,share_b_pct=pb,delta_pp=pb-pa))
+    rows.sort(key=lambda r:(-abs(r['delta_pp']),r['subsystem']))
+    return dict(status='available',schema=2,coverage_a_pct=qa,coverage_b_pct=qb,scope='unfiltered',rows=rows)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('run_a',type=Path); p.add_argument('run_b',type=Path)
@@ -171,7 +197,16 @@ def main():
     for r in rows[:20]: lines.append(f'{r["function"]}\t{r["rank_a"] or "-"}\t{r["rank_b"] or "-"}\t{r["share_a_pct"]:.6f}\t{r["share_b_pct"]:.6f}\t{r["delta_pp"]:+.6f}\t{r["status"]}')
     for status in ('new','missing'):
         lines += ['',f'Top 20 {status} functions:']+([f'{r["function"]}\t{r["delta_pp"]:+.6f} pp' for r in [r for r in rows if r['status']==status][:20]] or ['None'])
-    report='\n'.join(lines)+'\n'
+    sub = subsystem_comparison(args.run_a,args.run_b,la,lb,a,b,ca,cb)
+    data['subsystem_comparison'] = sub
+    lines += ['', 'Subsystem comparison (unfiltered):']
+    if sub['status']=='available':
+        lines.append(f"Weighted coverage: {sub['coverage_a_pct']:.6f}% -> {sub['coverage_b_pct']:.6f}%")
+        lines.append(f"{'Subsystem':32} {'Share A (%)':>13} {'Share B (%)':>13} {'Delta (pp)':>13}")
+        for r in sub['rows']:
+            lines.append(f"{r['subsystem']:32} {r['share_a_pct']:13.6f} {r['share_b_pct']:13.6f} {r['delta_pp']:+13.6f}")
+    else: lines.append(sub['reason'])
+    report='\n'.join(lines)+'\n' 
     out=args.output.resolve()
     for run in (args.run_a.resolve(),args.run_b.resolve()):
         if out==run or run in out.parents: raise ValueError('Output must be outside both input runs')
@@ -181,6 +216,9 @@ def main():
     fields=['function','rank_a','rank_b','samples_a','samples_b','share_a_pct','share_b_pct','delta_pp','rank_change','status']
     with (out/'comparison.tsv').open('w',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=fields,delimiter='\t',lineterminator='\n'); writer.writeheader(); writer.writerows(rows)
+    if sub['status']=='available':
+        with (out/'subsystem-comparison.tsv').open('w',newline='') as f:
+            writer=csv.DictWriter(f,fieldnames=list(sub['rows'][0]),delimiter='\t',lineterminator='\n'); writer.writeheader(); writer.writerows(sub['rows'])
     print(report,end=''); print(f'Output: {out}')
 
 if __name__=='__main__':

@@ -11,9 +11,28 @@ from collections import defaultdict
 from pathlib import Path
 from compare import load, context
 
-SCHEMA = 1
+SCHEMA = 2
 ROOTS = {'arch', 'block', 'certs', 'crypto', 'drivers', 'fs', 'include', 'init', 'io_uring', 'ipc', 'kernel', 'lib', 'mm', 'net', 'rust', 'security', 'sound', 'virt'}
 PREFIXES = {'kernel/sched': 'Scheduler', 'kernel/locking': 'Locking', 'drivers/cpuidle': 'CPU Idle', 'drivers/cpufreq': 'CPU Frequency', 'drivers/gpu': 'Graphics', 'fs/btrfs': 'Btrfs', 'fs/ext4': 'Ext4', 'mm': 'Memory Management', 'fs': 'Filesystems / VFS', 'net': 'Networking', 'block': 'Block I/O', 'arch/x86': 'x86 Architecture'}
+
+PREFIXES.update({
+    'kernel/time': 'Timekeeping / Timers', 'kernel/entry': 'System Call Entry',
+    'kernel/cgroup': 'Control Groups', 'kernel/rcu': 'RCU',
+    'kernel/events': 'Performance Events', 'kernel/futex': 'Futex', 'kernel/bpf': 'BPF',
+    'lib/zstd': 'Compression', 'lib/lz4': 'Compression', 'lib/lzo': 'Compression',
+    'lib/zlib_deflate': 'Compression', 'lib/zlib_inflate': 'Compression',
+    'lib/crypto': 'Cryptography',
+})
+FILES = {**{f'lib/{n}.c': 'Data Structures' for n in ('maple_tree','xarray','rbtree','radix-tree','list_sort','hashtable')},
+         **{f'lib/{n}.c': 'Bit Operations' for n in ('find_bit','bitmap','bitrev','hweight')},
+         **{f'lib/{n}.c': 'String Operations' for n in ('string','string_helpers','strnlen_user','strncpy_from_user')}}
+ROOT_LABELS = dict(zip(('arch','certs','crypto','drivers','include','init','io_uring','ipc','kernel','lib','rust','security','sound','virt'),
+    ('Architecture / Other','Certificates','Cryptography','Drivers / Other','Kernel Headers','Initialization','io_uring','Interprocess Communication','Kernel Core / Other','Kernel Library / Other','Rust','Security','Sound','Virtualization')))
+
+def aligned(headers, rows):
+    rows = [tuple(map(str,r)) for r in rows]
+    widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i,h in enumerate(headers)]
+    return '\n'.join('  '.join(v.ljust(widths[i]) if i==0 else v.rjust(widths[i]) for i,v in enumerate(r)).rstrip() for r in [headers]+rows)+'\n'
 
 def source_path(path):
     parts = Path(path).parts
@@ -26,10 +45,11 @@ def source_path(path):
     return None
 
 def classify(path):
-    for prefix, label in PREFIXES.items():
+    if path in FILES: return FILES[path]
+    for prefix, label in sorted(PREFIXES.items(), key=lambda x: -len(x[0])):
         if path.startswith(prefix + '/'):
             return label
-    return path.split('/')[0]
+    return ROOT_LABELS.get(path.split('/')[0], path.split('/')[0])
 
 def symbols(lines, names):
     result = defaultdict(set)
@@ -75,6 +95,7 @@ def mapping(run, llvm, names, bid):
             if all(data.get(k)==v for k,v in key.items()): old = data['functions']
         except (ValueError, KeyError, TypeError): pass
     needed = names - old.keys()
+    print(f"Subsystem mapping: {len(names)-len(needed)} cached, {len(needed)} to resolve")
     if needed:
         binary = str(run/'vmlinux.unstripped')
         with subprocess.Popen([str(llvm/'llvm-nm'), '--defined-only', binary], stdout=subprocess.PIPE, text=True) as proc:
@@ -105,7 +126,7 @@ def report(run, label, counts, mapped, bid):
     header = 'Subsystem\tFunctions\tSamples\tShare (%)\n'
     table = ''.join(f"{r['subsystem']}\t{r['functions']}\t{r['samples']}\t{r['share_pct']:.6f}\n" for r in rows)
     atomic(prefix.with_suffix('.tsv'),header+table)
-    atomic(prefix.with_suffix('.txt'),f'Profile: {label}\nBuild ID: {bid}\nRelative LLVM sample weights, not CPU time.\nWeighted coverage: {100*covered/total:.6f}%\n'+header+table+'\nStatus\tFunctions\tSamples\n'+''.join(f'{k}\t{n}\t{w}\n' for k,(n,w) in sorted(statuses.items())))
+    atomic(prefix.with_suffix('.txt'),f'Profile: {label}\nBuild ID: {bid}\nRelative LLVM sample weights, not CPU time.\nWeighted coverage: {100*covered/total:.6f}%\n'+aligned(('Subsystem','Functions','Samples','Share (%)'), [(r['subsystem'],r['functions'],r['samples'],f"{r['share_pct']:.6f}") for r in rows])+'\n'+aligned(('Status','Functions','Samples'), [(k,n,w) for k,(n,w) in sorted(statuses.items())]))
     atomic(prefix.with_suffix('.json'),json.dumps(dict(schema=SCHEMA,build_id=bid,profile=label,total_weight=total,coverage_pct=100*covered/total,subsystems=rows,statuses=dict(statuses),functions={n:dict(mapped[n],samples=w) for n,w in counts.items()}),indent=2)+'\n')
     print(f'Subsystems {label}: {100*covered/total:.6f}% weighted coverage')
 
