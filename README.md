@@ -389,3 +389,13 @@ these descriptive statistics do not establish controlled reproducibility or runt
 performance. Select comparable runs for reproducibility studies. Pairwise metrics
 are not independent observations. Reports include local paths and recording context;
 review before sharing.
+
+### Multi-run report refinements (v0.9.1)
+
+The TXT report includes aligned context and workload quality tables, original
+recording weights separately from analyzed merge weights, and weighted overlap
+and Jaccard matrices. Function rankings show the top 20 by mean, absolute SD
+and CV. Subsystems are listed by mean and absolute SD. Use `--min-weight 0.1`
+(default) to set the minimum mean percentage for the TXT CV ranking only;
+valid range 0–100 inclusive. All JSON/TSV data and calculations are unchanged.
+Wide tables may require horizontal scrolling for many runs.

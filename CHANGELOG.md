@@ -1,3 +1,9 @@
+## v0.9.1
+
+- Align multi-run context, recording quality and merge tables; distinguish recording configuration from analyzed profile.
+- Add TXT similarity matrices and absolute/relative stability rankings with `--min-weight` (default 0.1%).
+- Preserve statistical calculations and existing JSON/TSV exports.
+
 ## v0.9
 
 - Add manual multi-compare with pairwise similarity, weighted overlap matrix and equal-run function/subsystem stability statistics.

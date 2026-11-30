@@ -5,10 +5,12 @@ import argparse
 import csv
 import itertools
 import json
+import math
+import re
 import statistics
 import sys
 from pathlib import Path
-from compare import load, context, context_status, compare, subsystem_comparison, WORKLOADS
+from compare import load, context, context_status, applicable, compare, subsystem_comparison, WORKLOADS
 
 
 def stability(profiles, key):
@@ -29,11 +31,80 @@ def write_tsv(path, rows, fields=None):
         w=csv.DictWriter(f,fieldnames=fields,delimiter='\t',lineterminator='\n',extrasaction='ignore'); w.writeheader(); w.writerows(rows)
 
 
+def table(headers, rows):
+    rows = [[str(x) for x in row] for row in rows]
+    widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h)
+              for i, h in enumerate(headers)]
+    return ['  '.join(v.ljust(w) for v, w in zip(row, widths)).rstrip()
+            for row in [headers, *rows]]
+
+
+def context_report(contexts, label, differences, statuses):
+    headers = ['Field / workload'] + [f'Run {i+1}' for i in range(len(contexts))]
+    special = {'configured_weights', 'merge_weights', 'recording_quality'}
+    def scalar(c, k):
+        if not applicable(c, label, k): return 'Not applicable'
+        v = c.get(k)
+        return 'Unknown' if v is None else str(v)
+    rows = [[k, *[scalar(c,k) for c in contexts]] for k in differences if k not in special]
+    lines = ['Recording context differences (not controlled comparisons):']
+    lines += table(headers, rows) if rows else ['None among scalar fields']
+    lines += ['', 'Original recording preset and configured weights (run snapshot; not analyzed profile weights):']
+    rows = [['Recording preset', *[scalar(c,'recording_preset') for c in contexts]]]
+    def cell(c,k,n,field=None):
+        if not applicable(c,label,k): return 'Not applicable'
+        if k != 'configured_weights' and not applicable(c,label,'PERIOD_'+n.upper()): return 'Not applicable'
+        v = (c.get(k) or {}).get(n)
+        if v is None: return 'Unknown'
+        if k == 'configured_weights': return str(v)
+        if k == 'merge_weights': return f"{v['factor']} / {v['actual_pct']:.3f} / {v['target_pct']:.3f}"
+        m = re.search(r'(?:^|[;\n])\s*'+re.escape(field)+r':\s*([^;\n]+)',v)
+        return m[1].strip() if m else 'Unknown'
+    for n in WORKLOADS:
+        rows.append([n,*[cell(c,'configured_weights',n) for c in contexts]])
+    lines += table(headers,rows)
+    active = [n for n in WORKLOADS if any(applicable(c,label,'PERIOD_'+n.upper()) for c in contexts)]
+    lines += ['', f'Analyzed profile: {label} — merge weights (factor / actual % / target %):']
+    lines += table(headers,[[n,*[cell(c,'merge_weights',n) for c in contexts]] for n in active])
+    lines += ['', 'Recording quality per workload (perf; not LLVM sample weights):']
+    fields = ['perf samples','THROTTLE','UNTHROTTLE','LOST records','LOST_SAMPLES records','THROTTLE per million samples']
+    for n in active:
+        lines += ['',n+':'] + table(headers,[[f,*[cell(c,'recording_quality',n,f) for c in contexts]] for f in fields])
+        for i,c in enumerate(contexts,1):
+            entry = (c.get('recording_quality') or {}).get(n) or ''
+            # Preserve all extra diagnostic lines, including recommendations.
+            for line in entry.splitlines():
+                if not any(line.startswith(f+':') for f in fields):
+                    lines.append(f'  Run {i}: {line}')
+    lines += ['','Unknown context: '+(', '.join(k for k in statuses if 'unknown' in statuses[k]) or 'none')]
+    return lines
+
+
+def matrix_rows(pairs, count, metric):
+    lookup = {(m['run_a'],m['run_b']):m[metric] for m in pairs}
+    return [[f'Run {i}', *[f'{100.0 if i==j else lookup[min(i,j),max(i,j)]:.6f}'
+                           for j in range(1,count+1)]] for i in range(1,count+1)]
+
+
+def ranked(rows, key, metric, limit=None, min_weight=0):
+    result = sorted((r for r in rows if r['mean_pct'] >= min_weight and r[metric] is not None),
+                    key=lambda r:(-r[metric],r[key]))
+    return result[:limit]
+
+
+def weight_arg(value):
+    v = float(value)
+    if not math.isfinite(v) or not 0 <= v <= 100:
+        raise argparse.ArgumentTypeError('minimum weight must be finite and between 0 and 100')
+    return v
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('runs',nargs='+',type=Path)
     p.add_argument('--preset',default='balanced',help='Profile label shared by all runs')
     p.add_argument('--output',required=True,type=Path)
+    p.add_argument('--min-weight',type=weight_arg,default=0.1,help='Minimum mean weight in percent for TXT CV ranking only (default: 0.1)')
     args=p.parse_args(); runs=[r.resolve() for r in args.runs]; label=args.preset
     if len(runs)<2 or len(set(runs))!=len(runs): raise ValueError('At least two distinct runs required')
     out=args.output.resolve()
@@ -57,21 +128,29 @@ def main():
     data=dict(schema_version=1,profile=label,runs=[dict(id=i+1,path=str(r),context=c) for i,(r,c) in enumerate(zip(runs,contexts))],context_status=statuses,context_differences=differences,pairs=pairs,functions=functions,subsystems=dict(status='unavailable' if unavailable else 'available',reasons=unavailable,coverage_pct=coverage if not unavailable else None,rows=subs))
     lines=[f'Multi-run profile analysis: {label} ({len(runs)} runs)','Relative LLVM sample weights, not CPU time or performance.','Descriptive statistics; not a controlled experiment. Each run has equal weight.','Absent functions/categories count as zero; sample standard deviation (n-1).','CV = 100 * standard deviation / mean; low-weight entries may have large CV.','']
     for i,(r,c) in enumerate(zip(runs,contexts),1): lines.append(f'Run {i}: {r.name} | {c.get("kernel")} | {c.get("cpu")} | Build ID: {c.get("build_id")}')
-    lines+=['','Recording context differences:']
-    for k,v in differences.items():
-        lines.append(k+':')
-        for i,x in enumerate(v): lines.append(f'  Run {i+1}: {statuses[k][i]}: {json.dumps(x,ensure_ascii=False)}')
-    lines+=['Unknown context: '+(', '.join(k for k in keys if 'unknown' in statuses[k]) or 'none'),'','Pairwise similarity:','Run A  Run B    Jaccard (%)    Weighted overlap (%)    Top20 overlap']
+    lines += [''] + context_report(contexts,label,differences,statuses)
+    lines += ['', 'Pairwise similarity:', 'Run A  Run B    Jaccard (%)    Weighted overlap (%)    Top20 overlap']
     for m in pairs: lines.append(f'{m["run_a"]:5}  {m["run_b"]:5}  {m["jaccard_pct"]:13.6f}  {m["weighted_overlap_pct"]:22.6f}  {m["top20_overlap"]:15}')
     for metric in ('jaccard_pct','weighted_overlap_pct','top20_overlap'):
         vals=[m[metric] for m in pairs]; lines.append(f'{metric}: mean={statistics.mean(vals):.6f}, min={min(vals):.6f}, max={max(vals):.6f}')
+    for metric,title in [('weighted_overlap_pct','Weighted overlap matrix (%)'),('jaccard_pct','Jaccard similarity matrix (%)')]:
+        lines += ['',title+':'] + table(['Run',*[f'Run {i+1}' for i in range(len(runs))]],matrix_rows(pairs,len(runs),metric))
     def section(title,rows,key):
-        lines.extend(['',title,f'{key:36} {"Present":>8} {"Mean (%)":>12} {"SD (pp)":>12} {"CV (%)":>12}'])
-        for r in rows: lines.append(f'{r[key]:36} {r["runs_present"]:8} {r["mean_pct"]:12.6f} {r["stddev_pp"]:12.6f} {r["cv_pct"]:12.6f}')
+        lines.extend(['',title])
+        if not rows:
+            lines.append('No entries meet the selection criteria.')
+            return
+        lines.extend(table([key,'Present','Mean (%)','SD (pp)','CV (%)'],
+            [[r[key],r['runs_present'],f"{r['mean_pct']:.6f}",f"{r['stddev_pp']:.6f}",
+              f"{r['cv_pct']:.6f}" if r['cv_pct'] is not None else 'N/A'] for r in rows]))
     section('Top 20 functions by mean weight:',functions[:20],'function')
+    section('Top 20 functions by absolute standard deviation:',ranked(functions,'function','stddev_pp',20),'function')
+    section(f'Top 20 functions by CV (mean weight >= {args.min_weight:g}%):',ranked(functions,'function','cv_pct',20,args.min_weight),'function')
     if subs:
-        lines.append('Subsystem weighted coverage by run: '+', '.join(f'{v:.6f}%' for v in coverage)); section('Subsystem stability:',subs,'subsystem')
-    else: lines.extend(['','Subsystem stability unavailable:']+[x['reason'] for x in unavailable])
+        lines.append('Subsystem weighted coverage by run: '+', '.join(f'{v:.6f}%' for v in coverage))
+        section('Subsystem stability:',subs,'subsystem')
+        section('Subsystem stability by absolute standard deviation:',ranked(subs,'subsystem','stddev_pp'),'subsystem')
+    else: lines.extend(['','Subsystem stability unavailable:']+[f"Run {x['run']}: {x['reason']}" for x in unavailable])
     out.mkdir(parents=True,exist_ok=False)
     for filename,rows,key in [('function-stability.tsv',functions,'function'),('subsystem-stability.tsv',subs,'subsystem')]:
         if rows:
