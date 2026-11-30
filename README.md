@@ -399,3 +399,26 @@ and CV. Subsystems are listed by mean and absolute SD. Use `--min-weight 0.1`
 (default) to set the minimum mean percentage for the TXT CV ranking only;
 valid range 0–100 inclusive. All JSON/TSV data and calculations are unchanged.
 Wide tables may require horizontal scrolling for many runs.
+
+## Offline HTML reports (v1.0)
+
+A standalone `report.html` is generated after successful analysis, merge, resume,
+profile-stats, subsystems, compare and multi-compare operations. It uses existing
+analysis files only, requires Python 3 and a modern browser, and never opens the
+browser automatically. Report failures are nonfatal. TXT/TSV/JSON remain unchanged.
+Set `GENERATE_HTML_REPORT=false` in `config.conf` to disable automatic reports.
+
+```bash
+./autofdo.sh report runs/<run>
+./autofdo.sh report comparisons/<comparison>
+./autofdo.sh report runs/<run> --redact
+./autofdo.sh report runs/<run> --output /path/to/report.html
+```
+
+Manual generation works even when automatic generation is disabled. Reports are
+self-contained, with no external scripts or network requests. Select a profile,
+change the theme, search and sort tables, or inspect comparison matrices.
+Missing or stale subsystem attribution is explicitly marked unavailable.
+`--redact` removes run names and recording context (including hardware and build
+IDs), writing `report-redacted.html` by default. Function names and profile data
+remain visible; review before sharing. Existing HTML at the destination is replaced.

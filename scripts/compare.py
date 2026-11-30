@@ -220,6 +220,10 @@ def main():
         with (out/'subsystem-comparison.tsv').open('w',newline='') as f:
             writer=csv.DictWriter(f,fieldnames=list(sub['rows'][0]),delimiter='\t',lineterminator='\n'); writer.writeheader(); writer.writerows(sub['rows'])
     print(report,end=''); print(f'Output: {out}')
+    import os
+    if os.environ.get('GENERATE_HTML_REPORT','true') == 'true':
+        from html_report import optional
+        optional(out)
 
 if __name__=='__main__':
     try: main()

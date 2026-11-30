@@ -3,6 +3,15 @@
 # Copyright (C) 2026 hellsgod
 set -Eeuo pipefail
 BASE=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ ${1:-} == report ]]; then
+ shift
+ exec python3 "$BASE/scripts/html_report.py" "$@"
+fi
+if [[ ${1:-} == compare || ${1:-} == multi-compare ]]; then
+ source "$BASE/defaults.conf"
+ [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
+ export GENERATE_HTML_REPORT
+fi
 if [[ ${1:-} == compare ]]; then
  shift
  exec python3 "$BASE/scripts/compare.py" "$@"
@@ -84,7 +93,7 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  resolve_settings
  select_names
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
-case $cmd in help|-h|--help) echo 'Usage: autofdo.sh check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | subsystems RUN | compare RUN_A RUN_B --output DIR [--preset NAME] | multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT] | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
+case $cmd in help|-h|--help) echo 'Usage: autofdo.sh report RUN_OR_COMPARISON [--redact] [--output FILE] | check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | subsystems RUN | compare RUN_A RUN_B --output DIR [--preset NAME] | multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT] | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
 check_kernel(){
  [[ -z $EXPECTED_KERNEL_SUFFIX || $(uname -r) == *"$EXPECTED_KERNEL_SUFFIX" ]] || die "Wrong kernel: $(uname -r)"
@@ -123,7 +132,7 @@ new_run(){
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v0.9.1"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v1.0"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
 load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
@@ -212,6 +221,12 @@ case $cmd in
  all|resume|merge|analyze|profile-stats)
   if [[ ${GENERATE_SUBSYSTEM_STATS:-true} == true ]]; then
    python3 "$BASE/scripts/subsystems.py" "$RUN" --llvm-dir "$LLVM_DIR" || echo 'WARNING: Subsystem analysis failed; profiles are unchanged.' >&2
+  fi;;
+esac
+case $cmd in
+ all|resume|merge|analyze|profile-stats|subsystems)
+  if [[ ${GENERATE_HTML_REPORT:-true} == true ]]; then
+   python3 "$BASE/scripts/html_report.py" "$RUN" || echo "WARNING: HTML report failed; analysis unchanged." >&2
   fi;;
 esac
 echo "Finished: $RUN"

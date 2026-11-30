@@ -1,3 +1,10 @@
+## v1.0
+
+- Standalone offline HTML reports for runs, pairwise and multi-run comparisons.
+- Automatic generation, manual report command, optional redaction and theme selection.
+- Searchable, sortable paginated tables and comparison matrices.
+- Existing analysis exports and calculations unchanged.
+
 ## v0.9.1
 
 - Align multi-run context, recording quality and merge tables; distinguish recording configuration from analyzed profile.

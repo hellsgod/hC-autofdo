@@ -161,6 +161,10 @@ def main():
     write_tsv(out/'weighted-overlap-matrix.tsv',matrix)
     (out/'multi-comparison.json').write_text(json.dumps(data,indent=2,allow_nan=False)+'\n')
     report='\n'.join(lines)+'\n'; (out/'multi-comparison.txt').write_text(report); print(report,end=''); print(f'Output: {out}')
+    import os
+    if os.environ.get('GENERATE_HTML_REPORT','true') == 'true':
+        from html_report import optional
+        optional(out)
 
 if __name__=='__main__':
     try: main()

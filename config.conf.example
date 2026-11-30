@@ -11,3 +11,6 @@
 
 # Set false to skip automatic subsystem analysis (manual command still works).
 # GENERATE_SUBSYSTEM_STATS=false
+
+# Standalone HTML report after analysis.
+# GENERATE_HTML_REPORT=false
