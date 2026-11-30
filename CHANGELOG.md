@@ -1,3 +1,9 @@
+## v0.9
+
+- Add manual multi-compare with pairwise similarity, weighted overlap matrix and equal-run function/subsystem stability statistics.
+- Report recording context differences and missing or stale subsystem data.
+- Export TXT, JSON and TSV without changing recording or existing comparisons.
+
 ## v0.8.1
 
 - Refine source-path categories and align text reports.

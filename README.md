@@ -355,3 +355,37 @@ unavailable and still produces the original function comparison. No LLVM tools
 are needed for comparison. The additional `subsystem-comparison.tsv` and JSON
 `subsystem_comparison` field include unresolved categories and percentage-point
 changes. Source attribution is not CPU time or measured performance.
+
+### Multi-run analysis (v0.9)
+
+```bash
+./autofdo.sh multi-compare runs/run-1 runs/run-2 runs/run-3 \
+    --preset balanced --output comparisons/balanced-reproducibility
+```
+
+Select at least two distinct run directories and a common profile label (`balanced`
+by default; individual workload labels and legacy `merged` are also supported).
+The output directory must be new and outside all input runs. Only exported
+statistics and context files are needed; no root, LLVM, perf recordings or vmlinux.
+Input runs are not modified. The command is manual and does not change profiling.
+
+Outputs: `multi-comparison.txt`, `multi-comparison.json`, `pairwise.tsv`,
+`weighted-overlap-matrix.tsv`, `function-stability.tsv`, and, when available,
+`subsystem-stability.tsv`. Run numbers correspond to command-line order. All
+pairwise metrics use the existing comparison algorithm. Each run contributes
+equally after normalization to 100%; absent functions/categories contribute zero.
+Presence means positive profile weight, not source availability. Standard deviation
+uses n-1; CV is 100 times SD divided by mean. SD is in percentage points.
+Low-weight entries may have large CV. TSV includes each run's individual share.
+
+Subsystem stability requires valid schema-2 reports matching the Build ID, profile
+label and complete function weights for every selected run. If any are missing or
+stale, function analysis still works and the report explains the omission. Generate
+missing reports with `subsystems RUN` on a machine with the matching vmlinux and LLVM.
+
+Context differences and unknown fields are reported, not used to reject runs.
+Different kernels, CPUs, sampling periods and workload settings are confounders;
+these descriptive statistics do not establish controlled reproducibility or runtime
+performance. Select comparable runs for reproducibility studies. Pairwise metrics
+are not independent observations. Reports include local paths and recording context;
+review before sharing.
