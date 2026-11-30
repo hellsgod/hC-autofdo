@@ -1,3 +1,15 @@
+## v1.0.2 – HTML table polish
+
+- Consistent percentage labels and individual sortable run-share columns.
+- Enforce hidden controls in single-page tables.
+- Analysis data and calculations unchanged.
+
+## v1.0.1 – HTML report refinements
+
+- Split pairwise metrics into similarity, coverage, weight and concentration tables.
+- Improve table labels, number formatting, scrolling and conditional controls.
+- No changes to analysis calculations or exports.
+
 ## v1.0
 
 - Standalone offline HTML reports for runs, pairwise and multi-run comparisons.

@@ -422,3 +422,10 @@ Missing or stale subsystem attribution is explicitly marked unavailable.
 `--redact` removes run names and recording context (including hardware and build
 IDs), writing `report-redacted.html` by default. Function names and profile data
 remain visible; review before sharing. Existing HTML at the destination is replaced.
+
+Since v1.0.1, multi-run pairwise metrics are grouped into similarity,
+function coverage, profile weight and top-20 concentration tables. HTML
+numbers are formatted for readability; embedded data and TSV/JSON exports
+retain their original precision. Wide tables scroll horizontally.
+
+Since v1.0.2, percentage columns use (%) labels and multi-run stability tables show individual sortable run shares.
