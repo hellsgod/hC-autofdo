@@ -1,3 +1,10 @@
+## v1.1 – Interactive terminal interface
+
+- Optional keyboard-driven curses frontend for existing profiling, analysis and reporting commands.
+- Searchable run selection, multi-run marking, profile discovery and unique comparison names.
+- Command confirmation, normal terminal execution, configuration editing and explicit HTML opening.
+- Existing profiling and analysis algorithms unchanged.
+
 ## v1.0.2 – HTML table polish
 
 - Consistent percentage labels and individual sortable run-share columns.
