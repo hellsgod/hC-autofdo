@@ -1,3 +1,10 @@
+## v1.1.1 – Brave desktop workload fix
+
+- Launch Brave with `--password-store=basic` in the current desktop workload to avoid desktop keyring interaction.
+- Keep the existing isolated browser profile and all other launch arguments unchanged.
+- Restructure the README into Easy Mode (TUI) and Expert Mode (CLI).
+- Existing run snapshots and profiling and analysis algorithms unchanged.
+
 ## v1.1 – Interactive terminal interface
 
 - Optional keyboard-driven curses frontend for existing profiling, analysis and reporting commands.

@@ -125,7 +125,7 @@ heavy_launch() {
     case $app in
         brave) local -a pages=("$SCRATCH/$TOKEN-brave.html" "$SCRATCH/$TOKEN-brave1.html" "$SCRATCH/$TOKEN-brave2.html")
             if [[ -n $HTTP_URL ]]; then pages=("$HTTP_URL/$TOKEN-brave.html" "$HTTP_URL/$TOKEN-brave1.html" "$HTTP_URL/$TOKEN-brave2.html"); fi
-            launch_brave "$BRAVE_BIN" --user-data-dir="$WORKDIR/heavy/brave-profile" --ozone-platform=wayland --no-first-run --no-default-browser-check --disable-background-networking "${pages[@]}" ;;
+            launch_brave "$BRAVE_BIN" --user-data-dir="$WORKDIR/heavy/brave-profile" --password-store=basic --ozone-platform=wayland --no-first-run --no-default-browser-check --disable-background-networking "${pages[@]}" ;;
         writer|draw)
             uri=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).as_uri())' "$WORKDIR/heavy/lo-profile")
             if [[ $app == writer ]]; then launch "$LIBREOFFICE_BIN" "-env:UserInstallation=$uri" --norestore --writer "$SCRATCH/$TOKEN-writer.odt"

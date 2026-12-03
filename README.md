@@ -468,7 +468,7 @@ A working Plasma Wayland session, suitable graphics and video decoding drivers, 
 systemctl --user enable --now ydotool.service
 ```
 
-Brave is enabled by default. SmartGit is optional and disabled by default in the AutoFDO automation. Example AUR packages are `brave-bin` and `smartgit`; review their PKGBUILDs before installation. The browser executable may be `brave` or `brave-browser`.
+Brave is enabled by default. SmartGit is optional and disabled by default in the AutoFDO automation. Example AUR packages are `brave-bin` and `smartgit`; review their PKGBUILDs before installation. The browser executable may be `brave` or `brave-browser`. The desktop workload launches Brave with `--password-store=basic` and a dedicated test profile to avoid desktop keyring prompts. Do not use this test profile for personal credentials.
 
 LibreOffice provides Writer and Draw, curl is used for network activity, FFmpeg prepares media files, mpv plays them, vkmark provides Vulkan activity and glmark2-wayland provides OpenGL activity. Disable unused components using the `DESKTOP_ENABLE_*` settings in `config.conf`.
 
