@@ -49,6 +49,13 @@ PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k
 PERF_EVENT_OPTION=--pfm-events
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID != 0 ]] || die 'Run as normal user.'
+# Wrap only recording workflows; the TUI itself and analysis-only commands stay uninhibited.
+case ${1:-} in
+ all|resume|record)
+  if [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
+   exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "$@"
+  fi;;
+esac
 mkdir -p "$BASE/runs"
 exec 9>"$BASE/.lock"; flock -n 9 || die 'Another run is active.'
 source "$BASE/defaults.conf"
@@ -110,6 +117,7 @@ check_kernel(){
 space(){ local avail; avail=$(df -Pk "$1" | awk 'END{print $4}'); (( avail >= $2*1024*1024 )) || die "Insufficient space: $1 (need $2 GiB)"; }
 check(){
  for c in perf python3 readelf sudo sysctl; do command -v "$c" >/dev/null || die "Missing $c"; done
+ python3 -c "import dbus" >/dev/null 2>&1 || die "Missing python-dbus (required for run inhibition)"
  check_kernel "$1"
  [[ -x $LLVM_DIR/bin/llvm-profgen && -x $LLVM_DIR/bin/llvm-profdata ]] || die 'Missing LLVM tools'
  if active kernel; then
@@ -139,7 +147,7 @@ new_run(){
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v1.2.0"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v1.2.1"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
 load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }

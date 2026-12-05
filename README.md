@@ -466,7 +466,7 @@ Ensure the directory is on a disk-backed filesystem and has sufficient free spac
 Example Arch Linux package names:
 
 ```sh
-sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python binutils perf sudo git
+sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus binutils perf sudo git
 ```
 
 Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
@@ -545,3 +545,7 @@ You are free to use, modify and redistribute this project under the terms of the
 The license applies to the project source code, configuration files and documentation, including the older desktop workload scripts. External programs remain subject to their respective licenses.
 
 See the [LICENSE](LICENSE) file for the full license terms.
+
+### Automatic run inhibition
+
+`all`, `resume` and `record` automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.

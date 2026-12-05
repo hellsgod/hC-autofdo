@@ -1,3 +1,9 @@
+## v1.2.1 – Automatic run inhibition
+
+- Hold logind sleep/idle and desktop D-Bus inhibitors during all, resume and record.
+- Release on exit; no polling or changes to power settings.
+- Add python-dbus dependency and document failure behavior.
+
 ## v1.2.0 – Gaming workload
 
 - Integrate Xonotic workload v0.2 with a 30-minute default budget and configurable graphics, bots and map rotation.
