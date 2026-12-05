@@ -9,8 +9,11 @@ import shlex
 import sys
 from pathlib import Path
 
-WORKLOADS = ('kernel', 'llvm', 'schbench', 'desktop')
+WORKLOADS = ('kernel', 'llvm', 'schbench', 'desktop', 'gaming')
 
+
+INDIVIDUAL = {n: n for n in WORKLOADS if n != 'gaming'}
+INDIVIDUAL['gaming-workload'] = 'gaming'
 
 def load(run, label):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', label):
@@ -44,19 +47,20 @@ def context(run, label):
                     pass
     summary = run / ('summary.txt' if label == 'merged' else f'summary-{label}.txt')
     weights = {}
-    if label not in WORKLOADS and summary.exists():
+    if label not in INDIVIDUAL and summary.exists():
         for line in summary.read_text().splitlines():
-            m = re.match(r'^(kernel|llvm|schbench|desktop): x(\d+), ([\d.]+)% \(target ([\d.]+)%\)', line)
+            m = re.match(r'^(kernel|llvm|schbench|desktop|gaming): x(\d+), ([\d.]+)% \(target ([\d.]+)%\)', line)
             if m:
                 weights[m[1]] = {'factor': int(m[2]), 'actual_pct': float(m[3]), 'target_pct': float(m[4])}
-    active = [label] if label in WORKLOADS else list(weights) if weights else list(WORKLOADS)
+    active = [INDIVIDUAL[label]] if label in INDIVIDUAL else list(weights) if weights else list(WORKLOADS)
     keys = ['PERF_EVENT', 'PERF_EVENT_OPTION'] + [f'PERIOD_{n.upper()}' for n in active]
     if 'schbench' in active: keys += ['SCHBENCH_ARGS']
     if 'desktop' in active: keys += sorted(k for k in cfg if k.startswith('DESKTOP_') and k != 'DESKTOP_SCRIPT')
+    if 'gaming' in active: keys += sorted(k for k in cfg if k.startswith('XONOTIC_') or k == 'GAMING_DURATION')
     result = {k: cfg.get(k) for k in keys}
     result['recording_preset'] = cfg.get('PRESET')
     result['merge_weights'] = weights or None
-    result['configured_weights'] = {n: cfg.get('WEIGHT_'+n.upper()) for n in WORKLOADS} if label not in WORKLOADS else None
+    result['configured_weights'] = {n: cfg.get('WEIGHT_'+n.upper(), '0' if n == 'gaming' and cfg else None) for n in WORKLOADS} if label not in INDIVIDUAL else None
     meta = run / 'metadata.txt'
     lines = meta.read_text().splitlines() if meta.exists() else []
     result['kernel'] = next((s.split()[2] for s in lines if s.startswith('Linux ') and len(s.split()) > 2), None)
@@ -70,15 +74,17 @@ def context(run, label):
 
 def applicable(ctx, label, key):
     weights = ctx.get('merge_weights')
-    active = {label} if label in WORKLOADS else set(weights) if weights else set(WORKLOADS)
+    active = {INDIVIDUAL[label]} if label in INDIVIDUAL else set(weights) if weights else set(WORKLOADS)
     if key in ('configured_weights', 'merge_weights'):
-        return label not in WORKLOADS
+        return label not in INDIVIDUAL
     if key.startswith('PERIOD_'):
         return key[7:].lower() in active
     if key == 'SCHBENCH_ARGS':
         return 'schbench' in active
     if key.startswith('DESKTOP_'):
         return 'desktop' in active
+    if key.startswith('XONOTIC_') or key == 'GAMING_DURATION':
+        return 'gaming' in active
     return True
 
 

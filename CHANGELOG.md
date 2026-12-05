@@ -1,3 +1,10 @@
+## v1.2.0 – Gaming workload
+
+- Integrate Xonotic workload v0.2 with a 30-minute default budget and configurable graphics, bots and map rotation.
+- Add gaming preset (0/0/15/25/60); retain existing presets and balanced default.
+- Snapshot gaming settings and script; integrate recording, conversion, merge, resume, quality analysis, comparison, reports and TUI.
+- Require Xonotic only for active gaming recording; retain compatibility with older run snapshots.
+
 ## v1.1.1 – Brave desktop workload fix
 
 - Launch Brave with `--password-store=basic` in the current desktop workload to avoid desktop keyring interaction.

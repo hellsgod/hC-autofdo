@@ -15,6 +15,11 @@ record_workload() {
  llvm) mkdir -p -- "$(dirname -- "$LLVM_BENCH_DIR")"; (cd "$TC_BUILD_DIR"; "${cmd[@]}" ./build-llvm.py --pgo kernel-defconfig --lto thin --install-folder "$LLVM_BENCH_DIR" --targets X86 --distribution-profile kernel);;
  schbench) local -a args; read -r -a args <<< "$SCHBENCH_ARGS"; "${cmd[@]}" schbench "${args[@]}";;
  desktop) ENABLE_VULKAN="$DESKTOP_ENABLE_VULKAN" ENABLE_OPENGL="$DESKTOP_ENABLE_OPENGL" VULKAN_SECONDS="$DESKTOP_VULKAN_SECONDS" OPENGL_SECONDS="$DESKTOP_OPENGL_SECONDS" GPU_RESOLUTION="$DESKTOP_GPU_RESOLUTION" ENABLE_NETWORK="$DESKTOP_ENABLE_NETWORK" ENABLE_MEDIA="$DESKTOP_ENABLE_MEDIA" ENABLE_PERSISTENT="$DESKTOP_ENABLE_PERSISTENT" MEDIA_SECONDS="$DESKTOP_MEDIA_SECONDS" MEDIA_HWDEC="$DESKTOP_MEDIA_HWDEC" ENABLE_SMARTGIT="$DESKTOP_ENABLE_SMARTGIT" ENABLE_BRAVE="$DESKTOP_ENABLE_BRAVE" ENABLE_WRITER="$DESKTOP_ENABLE_WRITER" ENABLE_DRAW="$DESKTOP_ENABLE_DRAW" DURATION="$DESKTOP_DURATION" "${cmd[@]}" bash "$DESKTOP_SCRIPT" run;;
+ gaming)
+  local marker="$RUN/logs/gaming-complete"
+  rm -f -- "$marker"
+  gaming_workload run "${cmd[@]}" || return 1
+  [[ -f $marker ]] || { echo "Gaming workload did not complete" >&2; return 1; };;
  esac
  [[ -s $out ]] || return 1; mv -- "$out" "$RUN/perf/perf-$n.data"
 }
@@ -52,4 +57,20 @@ desktop_check() {
  [[ $DESKTOP_ENABLE_VULKAN != true ]] || deps+=(vkmark stdbuf)
  [[ $DESKTOP_ENABLE_OPENGL != true ]] || deps+=(glmark2-wayland stdbuf)
  for c in "${deps[@]}"; do command -v "$c" >/dev/null || die "Missing desktop command: $c"; done
+}
+
+# Pass resolved settings explicitly; do not source standalone gaming.conf.
+gaming_workload() {
+ local action=$1; shift
+ [[ -f $GAMING_SCRIPT ]] || die 'Missing gaming script'
+ local -a vars=(GAMING_CONFIG=/dev/null HC_GAMING_INTEGRATED=1 "DURATION=$GAMING_DURATION" "XONOTIC_LOG_DIR=${RUN:-$BASE}/logs" )
+ local k
+ for k in XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS; do
+  vars+=("$k=${!k}")
+ done
+ if [[ $action == check ]]; then
+  env "${vars[@]}" bash "$GAMING_SCRIPT" check
+ else
+  env "${vars[@]}" "$@" bash -c 'bash "$1" run && touch -- "$2"' bash "$GAMING_SCRIPT" "$RUN/logs/gaming-complete"
+ fi
 }

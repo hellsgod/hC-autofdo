@@ -23,6 +23,6 @@ if t or a.get('LOST',0) or a.get('LOST_SAMPLES',0):
 
 if t > 1000:
     workload = sys.argv[3] if len(sys.argv) > 3 else ''
-    setting = 'PERIOD_' + workload.upper() if workload in ('kernel', 'llvm', 'schbench', 'desktop') else 'the workload sampling period'
+    setting = 'PERIOD_' + workload.upper() if workload in ('kernel', 'llvm', 'schbench', 'desktop', 'gaming') else 'the workload sampling period'
     print(f'WARNING: High number of throttling events detected ({t}).')
     print(f'Consider increasing {setting} in config.conf to reduce sampling overhead.')

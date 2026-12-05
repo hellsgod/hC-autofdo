@@ -26,7 +26,7 @@ if [[ ${1:-} == multi-compare ]]; then
  exec python3 "$BASE/scripts/multi_compare.py" "$@"
 fi
 source "$BASE/scripts/workloads.sh"
-ALL_NAMES=(kernel llvm schbench desktop)
+ALL_NAMES=(kernel llvm schbench desktop gaming)
 NAMES=()
 SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 270"
 DESKTOP_ENABLE_SMARTGIT=true
@@ -64,7 +64,7 @@ done
 set -- "${positional[@]}"
 apply_preset(){
  [[ $1 =~ ^[a-zA-Z0-9_-]+$ && -f $BASE/presets/$1.conf ]] || die "Unknown preset: $1"
- source "$BASE/presets/$1.conf"; PRESET=$1
+ WEIGHT_GAMING=0; source "$BASE/presets/$1.conf"; PRESET=$1
 }
 resolve_settings(){
  if [[ $PERF_EVENT == auto ]]; then
@@ -93,7 +93,7 @@ active(){ [[ " ${NAMES[*]} " == *" $1 "* ]]; }
 if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  apply_preset "${requested_preset:-balanced}"
  if [[ $PRESET == development-release ]]; then
-  RELEASE_BALANCED_WEIGHTS=$(source "$BASE/presets/balanced.conf"; echo "$WEIGHT_KERNEL $WEIGHT_LLVM $WEIGHT_SCHBENCH $WEIGHT_DESKTOP")
+  RELEASE_BALANCED_WEIGHTS=$(source "$BASE/presets/balanced.conf"; echo "$WEIGHT_KERNEL $WEIGHT_LLVM $WEIGHT_SCHBENCH $WEIGHT_DESKTOP $WEIGHT_GAMING")
  fi
  resolve_settings
  select_names
@@ -122,6 +122,7 @@ check(){
  fi
  if active schbench; then command -v schbench >/dev/null || die 'Missing schbench'; fi
  if active desktop; then [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'; if [[ $DESKTOP_SCRIPT == */desktop-workload-v0.6.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.7.sh || $DESKTOP_SCRIPT == "${RUN:-}/desktop-workload.sh" && $(grep -c ENABLE_VULKAN "$DESKTOP_SCRIPT") -gt 0 ]]; then desktop_check; fi; fi
+ if active gaming; then gaming_workload check; fi
  space "$BASE" "$MIN_FREE_GIB"
  echo 'Preflight passed (privileged branch-stack test runs before recording).'
 }
@@ -132,15 +133,16 @@ new_run(){
  mkdir "$RUN"/{perf,profiles,analysis,logs}
  # Store resolved values rather than re-evaluating the current preset later.
  local k
- for k in KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS; do
+ for k in GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS; do
   printf '%s=%q\n' "$k" "${!k}"
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
+ if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v1.1.1"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v1.2.0"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
-load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
+load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
 case $cmd in
  all) new_run;;
  record) n=${1:-}; [[ " ${ALL_NAMES[*]} " == *" $n "* && -n $n ]] || die 'Unknown workload'; if [[ $# == 2 ]]; then load_run "$2"; else new_run; fi; active "$n" || die "Workload disabled: $n";;
@@ -148,6 +150,7 @@ case $cmd in
  *) die 'Unknown command';;
 esac
 DESKTOP_SCRIPT="$RUN/desktop-workload.sh"
+GAMING_SCRIPT="$RUN/gaming-workload.sh"
 MERGE_LABEL=$PRESET
 case $PRESET in default|desktop|laptop|dirk) MERGE_LABEL=;; development-release) MERGE_LABEL=development;; esac
 if [[ $cmd == merge && -n $requested_preset ]]; then
@@ -176,8 +179,9 @@ stats_one(){
 }
 record_one(){ local n=$1; [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'; record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"; stats_one "$n"; }
 convert_one(){ local n=$1; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$n.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$n.afdo.partial ]]; mv "$RUN/profiles/$n.afdo.partial" "$RUN/profiles/$n.afdo"; }
-analyze_one(){ local n=$1; stats_one "$n"; "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"; mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"; python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$n"; }
-merge(){ python3 "$BASE/scripts/merge.py" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$MERGE_LABEL"; }
+stats_label(){ if [[ $1 == gaming ]]; then echo gaming-workload; else echo "$1"; fi; }
+analyze_one(){ local n=$1; stats_one "$n"; "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"; mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"; python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$(stats_label "$n")"; }
+merge(){ python3 "$BASE/scripts/merge.py" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$MERGE_LABEL"; }
 case $cmd in
  all|resume|record)
  if [[ $cmd == record ]]; then NAMES=("$n"); fi
@@ -198,7 +202,8 @@ case $cmd in all|resume|merge)
  }
  merge_if_needed
  if [[ $PRESET == development-release && ( $cmd == all || -z $requested_preset ) ]]; then
-  read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP <<< "$RELEASE_BALANCED_WEIGHTS"
+  read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP WEIGHT_GAMING <<< "$RELEASE_BALANCED_WEIGHTS"
+  WEIGHT_GAMING=${WEIGHT_GAMING:-0}
   select_names; MERGE_LABEL=balanced; merge_if_needed
  fi;; esac
 if [[ $cmd == profile-stats ]]; then
@@ -208,7 +213,7 @@ if [[ $cmd == profile-stats ]]; then
   found=1
   "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"
   mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"
-  python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$n"
+  python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$(stats_label "$n")"
  done
  for p in "$RUN"/hC.afdo "$RUN"/hC-*.afdo; do
   [[ -s $p ]] || continue

@@ -14,3 +14,15 @@
 
 # Standalone HTML report after analysis.
 # GENERATE_HTML_REPORT=false
+
+# Gaming workload (enabled by gaming preset)
+# GAMING_DURATION=1800
+# PERIOD_GAMING=100009
+# XONOTIC_RESOLUTION=720p
+# XONOTIC_FULLSCREEN=1
+# XONOTIC_FPS=60
+# XONOTIC_QUALITY=normal
+# XONOTIC_BOTS=8
+# XONOTIC_MATCH_MINUTES=5
+# XONOTIC_SPECTATE_DELAY=10
+# XONOTIC_MAPS="afterslime darkzone glowplant stormkeep warfare xoylent"

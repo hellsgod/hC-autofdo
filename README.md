@@ -25,7 +25,7 @@ I am making the tool available as a standalone project because it may also be us
 
 - Automated kernel-only perf recording and LLVM profile conversion.
 - Automatic AMD and Intel PMU event selection, with manual overrides.
-- Modular kernel build, LLVM build, schbench and desktop workloads.
+- Modular kernel build, LLVM build, schbench, desktop and gaming workloads.
 - Workload-specific presets and weighted profile merging.
 - Multiple final profiles from the same recordings.
 - Automatic recording quality analysis and per-profile summaries.
@@ -163,7 +163,7 @@ All commands remain available independently of the TUI. Run them from the projec
 ./autofdo.sh merge runs/run-a --preset balanced
 ```
 
-Workload names are `kernel`, `llvm`, `schbench` and `desktop`. New single-workload runs accept `--preset NAME`; existing runs use saved settings. The selected workload must be enabled (positive weight) in the applicable preset. Use a new run to replace a recording. A manual merge with a different preset requires the corresponding individual profiles to exist and writes a separate profile and summary. Use `development` or `balanced` for manual merges rather than explicitly selecting `development-release`.
+Workload names are `kernel`, `llvm`, `schbench`, `desktop` and `gaming`. New single-workload runs accept `--preset NAME`; existing runs use saved settings. The selected workload must be enabled (positive weight) in the applicable preset. Use a new run to replace a recording. A manual merge with a different preset requires the corresponding individual profiles to exist and writes a separate profile and summary. Use `development` or `balanced` for manual merges rather than explicitly selecting `development-release`.
 
 The privileged branch-stack probe runs before recording, not during `check`. A successful probe does not guarantee useful samples. The script temporarily changes perf sysctls and attempts to restore them on exit. Power loss or SIGKILL may prevent restoration; manual restoration instructions are printed on failure.
 
@@ -198,11 +198,12 @@ PERIOD_KERNEL=250009
 PERIOD_LLVM=120009
 PERIOD_SCHBENCH=50009
 PERIOD_DESKTOP=100009
+PERIOD_GAMING=100009
 ```
 
 A larger period reduces the nominal sampling frequency. If more than 1000 THROTTLE records are reported for a workload, the tool recommends increasing its corresponding `PERIOD_*` setting in `config.conf`. This is a practical advisory threshold, not an official perf limit or a measure of missing samples. The tool does not automatically change sampling periods. Review sample counts, losses and throttling together after any adjustment. On systems with consistently clean recordings, a lower period may be appropriate. For example, I use `PERIOD_DESKTOP=50009` on my Ryzen 9 9950X, while the more conservative default is better suited to my Ryzen 7 8845HS laptop.
 
-Run snapshots include resolved settings, matching vmlinux and the desktop workload script. Metadata includes CPU topology, memory, filesystems, PCI devices when available, session type, tool versions and perf sysctl values at run creation. Workload execution output is recorded in logs. Source trees, toolchain binaries and all external desktop environment overrides are not archived. Review metadata before sharing it, as it may contain host, device and path information.
+Run snapshots include resolved settings, matching vmlinux and the active desktop and gaming workload scripts. Metadata includes CPU topology, memory, filesystems, PCI devices when available, session type, tool versions and perf sysctl values at run creation. Workload execution output is recorded in logs. Source trees, toolchain binaries and all external desktop environment overrides are not archived. Review metadata before sharing it, as it may contain host, device and path information.
 
 Because recording is system-wide, unrelated background applications can influence the resulting profile. Keep background activity consistent when comparing recordings, or include it deliberately when representative of the intended usage.
 
@@ -367,19 +368,50 @@ The standalone script enables SmartGit by default, unlike the automation. If usi
 
 Synthetic data is stored in `~/.local/share/hc-desktop-workload` by default. The local HTTP server binds to loopback, although applications may independently access the internet. Graphics and hardware decoding checks are best-effort. Leave the session unlocked and unattended while the workload is running.
 
+### Gaming workload
+
+The gaming workload runs Xonotic SDL in a temporary user directory with local bot matches, automatic spectating and map rotation. It targets basic gaming-related kernel activity, not FPS benchmarking or comprehensive coverage of modern Vulkan/Proton games. No performance gain is guaranteed. It requires hardware-accelerated OpenGL and a working Wayland session. Install Xonotic only if gaming is enabled:
+
+```bash
+sudo pacman -S --needed xonotic
+./autofdo.sh check --preset gaming
+./autofdo.sh all --preset gaming
+```
+
+Prepare the desktop dataset first as for balanced. The default recording budget is approximately 64.5 minutes (30 gaming, 30 desktop, 4.5 schbench), excluding setup and analysis. The session must remain unlocked and unattended. Gaming settings are read from the main `config.conf` and snapshotted with the workload script. No separate gaming configuration is needed in integrated mode.
+
+| Setting | Default |
+|---|---|
+| `GAMING_DURATION` | 1800 seconds |
+| `PERIOD_GAMING` | 100009 |
+| `XONOTIC_RESOLUTION` | 720p (also 1080p, 1440p, 2160p, native or WIDTHxHEIGHT) |
+| `XONOTIC_FULLSCREEN` | 1 (required for native) |
+| `XONOTIC_FPS` | 60 |
+| `XONOTIC_QUALITY` | normal (omg, low, med, normal, high, ultra, ultimate) |
+| `XONOTIC_BOTS` | 8 |
+| `XONOTIC_MATCH_MINUTES` | 5 |
+| `XONOTIC_SPECTATE_DELAY` | 10 seconds |
+| `XONOTIC_MAPS` | afterslime darkzone glowplant stormkeep warfare xoylent |
+
+For a standalone smoke test, use `DURATION=60 XONOTIC_MATCH_MINUTES=1 ./workloads/gaming-workload-v0.2.sh run`. Standalone mode still accepts an optional gaming.conf and environment overrides. Integrated engine logs are stored in the run's logs directory. Actual resolution and renderer are reported by the engine; check the log to confirm hardware acceleration. The workload disables public server and player statistics settings but does not enforce network isolation.
+
+To record only gaming, use `./autofdo.sh record gaming --preset gaming`. The existing run workflow supports recording, conversion, analysis, resume, merging and reports. A full gaming merge requires all three enabled profiles. The individual gaming profile uses the analysis label `gaming-workload` to distinguish it from the merged `gaming` preset; its raw AFDO remains `profiles/gaming.afdo`. Older runs without gaming remain supported.
+
 ## Presets (both modes)
 
 I deliberately define presets by usage pattern rather than hardware class. A laptop and a desktop may be used for very similar tasks, while two desktop systems may have entirely different workloads.
 
-| Preset | Kernel build | LLVM build | schbench | Desktop |
-|---|---:|---:|---:|---:|
-| `balanced` (default) | 0% | 0% | 30% | 70% |
-| `development` | 46% | 29% | 10% | 15% |
-| `interactive` | 0% | 0% | 20% | 80% |
+| Preset | Kernel build | LLVM build | schbench | Desktop | Gaming |
+|---|---:|---:|---:|---:|---:|
+| `balanced` (default) | 0% | 0% | 30% | 70% | 0% |
+| `development` | 46% | 29% | 10% | 15% | 0% |
+| `interactive` | 0% | 0% | 20% | 80% | 0% |
+| `gaming` | 0% | 0% | 15% | 25% | 60% |
 
 - **balanced:** General desktop usage with additional emphasis on scheduler activity.
 - **development:** Systems regularly compiling large projects, with additional interactive and scheduler workloads.
 - **interactive:** Systems primarily used for interactive desktop tasks.
+- **gaming:** Gaming-oriented activity complemented by desktop and scheduler workloads. The weights are an experimental starting point, not a measured optimum.
 - **development-release:** Records the development workloads once and produces both development and balanced profiles.
 
 Weights are relative integers; zero disables a workload. The default schbench duration is 270 seconds and the desktop workload duration is 1800 seconds.
@@ -391,6 +423,7 @@ Weights are relative integers; zero disables a workload. The default schbench du
 | `balanced` | `hC-balanced.afdo` |
 | `development` | `hC-development.afdo` |
 | `interactive` | `hC-interactive.afdo` |
+| `gaming` | `hC-gaming.afdo` |
 | `development-release` | `hC-development.afdo` and `hC-balanced.afdo` |
 
 I use `development-release` to generate both profiles for linux-hC without repeating the profiling session. Each profile has a separate `summary-<preset>.txt`. The release preset reuses the same converted individual profiles for both merges; it does not repeat the recordings. Its balanced weights are saved at run creation.
@@ -496,7 +529,7 @@ Important settings:
 | `LLVM_BENCH_DIR` | Separate LLVM benchmark installation. |
 | `PERF_EVENT`, `PERF_EVENT_OPTION` | Automatic or manual PMU event selection. |
 | `SCHBENCH_ARGS` | Automatic or manual schbench arguments. |
-| `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP` | Sampling periods for each workload. |
+| `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
 | `DESKTOP_ENABLE_*` | Optional desktop workload components. |
 | `EXPECTED_KERNEL_SUFFIX` | Optional kernel release suffix check. Empty disables only the suffix check, not build-ID validation. |

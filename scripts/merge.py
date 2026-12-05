@@ -3,8 +3,8 @@
 import sys, pathlib, re, subprocess, math
 from fractions import Fraction
 from profile_stats import read_profile, summarize
-run=pathlib.Path(sys.argv[1]); tool=sys.argv[2]; names=['kernel','llvm','schbench','desktop']; targets=list(map(int,sys.argv[3:7])); label=sys.argv[7] if len(sys.argv)>7 else ""; sums=[]; lines=[]
-if len(targets)!=4 or min(targets)<0 or not any(targets): sys.exit("Invalid weights")
+run=pathlib.Path(sys.argv[1]); tool=sys.argv[2]; names=['kernel','llvm','schbench','desktop','gaming']; targets=list(map(int,sys.argv[3:8])); label=sys.argv[8] if len(sys.argv)>8 else ""; sums=[]; lines=[]
+if len(targets)!=5 or min(targets)<0 or not any(targets): sys.exit("Invalid weights")
 selected=[(n,t) for n,t in zip(names,targets) if t>0]
 names,targets=map(list,zip(*selected))
 for n in names:
@@ -24,7 +24,7 @@ for n in names:
  lines.append(f'{n}: '+(q.read_text().strip() if q.is_file() else 'not analyzed; run analyze'))
 for n in names:
  lines.append(f'\nFunction-level analysis: {n} (LLVM sample weights)')
- lines.append(summarize(run/'analysis'/f'{n}.txt', run/'analysis'/f'profile-stats-{n}').rstrip())
+ lines.append(summarize(run/'analysis'/f'{n}.txt', run/'analysis'/('profile-stats-'+('gaming-workload' if n=='gaming' else n))).rstrip())
 final_label=label or 'merged'
 raw=run/'analysis'/f'profile-{final_label}.txt'
 with raw.with_suffix('.txt.partial').open('w') as f:
