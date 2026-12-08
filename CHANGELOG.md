@@ -1,3 +1,8 @@
+## v1.2.2 – Desktop duration configuration fix
+
+- Remove redundant desktop duration assignments from presets so defaults.conf and config.conf control the duration.
+- Existing run snapshots retain their recorded settings.
+
 ## v1.2.1 – Automatic run inhibition
 
 - Hold logind sleep/idle and desktop D-Bus inhibitors during all, resume and record.

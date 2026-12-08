@@ -415,6 +415,7 @@ I deliberately define presets by usage pattern rather than hardware class. A lap
 - **development-release:** Records the development workloads once and produces both development and balanced profiles.
 
 Weights are relative integers; zero disables a workload. The default schbench duration is 270 seconds and the desktop workload duration is 1800 seconds.
+The desktop duration can be overridden for any preset with `DESKTOP_DURATION=3600` in `config.conf` (seconds). Existing runs retain their saved configuration when resumed.
 
 
 

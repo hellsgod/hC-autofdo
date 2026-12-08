@@ -8,6 +8,7 @@
 # DESKTOP_ENABLE_SMARTGIT=true
 # BUILD_ROOT="$HOME/build" # create directory first; disk-backed recommended with <=32 GiB RAM
 # PERIOD_DESKTOP=100009 # default; lower only if recording quality permits
+# DESKTOP_DURATION=1800 # seconds; applies to every preset
 
 # Set false to skip automatic subsystem analysis (manual command still works).
 # GENERATE_SUBSYSTEM_STATS=false
