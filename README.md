@@ -30,7 +30,8 @@ I am making the tool available as a standalone project because it may also be us
 - Multiple final profiles from the same recordings.
 - Automatic recording quality analysis and per-profile summaries.
 - Build-ID validation, run snapshots and resumable profiling sessions.
-- A standalone desktop workload for interactive Linux desktop simulation.
+- A standalone desktop workload for interactive Linux desktop simulation, with targeted window activation and configurable mouse positioning.
+- Automatic sleep, screen-lock and display inhibition during profiling runs.
 - Function and source-tree subsystem analysis, pairwise comparisons and multi-run stability analysis.
 - Self-contained offline HTML reports and an optional interactive terminal interface (TUI).
 
@@ -52,7 +53,7 @@ I intend to keep the project focused on my own profiling needs rather than turn 
    ./workloads/desktop-workload-v0.9.sh prepare-all
    ```
 
-Run as a normal user with sudo access for profiling. Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
+Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
 
 ## Part I – Easy Mode – Interactive TUI
 
@@ -64,7 +65,7 @@ Run as a normal user with sudo access for profiling. Leave the desktop session u
 ./autofdo.sh tui
 ```
 
-The no-argument launch requires an interactive terminal. The optional TUI uses Python's standard-library `curses` module. No additional Python packages are required. Opening reports requires `xdg-open` and a browser; configuration editing uses `$VISUAL`, `$EDITOR` or `nano`.
+The no-argument launch requires an interactive terminal. The optional TUI uses Python's standard-library `curses` module. The TUI itself requires no additional Python packages; profiling and targeted desktop input have separate dependencies. Opening reports requires `xdg-open` and a browser; configuration editing uses `$VISUAL`, `$EDITOR` or `nano`.
 
 | Key | Action |
 |---|---|
@@ -153,6 +154,7 @@ All commands remain available independently of the TUI. Run them from the projec
 ./autofdo.sh all                         # balanced
 ./autofdo.sh all --preset development
 ./autofdo.sh all --preset interactive
+./autofdo.sh all --preset gaming
 ./autofdo.sh all --preset development-release
 ./autofdo.sh record schbench --preset balanced
 ./autofdo.sh record desktop runs/run-a
@@ -166,6 +168,10 @@ All commands remain available independently of the TUI. Run them from the projec
 Workload names are `kernel`, `llvm`, `schbench`, `desktop` and `gaming`. New single-workload runs accept `--preset NAME`; existing runs use saved settings. The selected workload must be enabled (positive weight) in the applicable preset. Use a new run to replace a recording. A manual merge with a different preset requires the corresponding individual profiles to exist and writes a separate profile and summary. Use `development` or `balanced` for manual merges rather than explicitly selecting `development-release`.
 
 The privileged branch-stack probe runs before recording, not during `check`. A successful probe does not guarantee useful samples. The script temporarily changes perf sysctls and attempts to restore them on exit. Power loss or SIGKILL may prevent restoration; manual restoration instructions are printed on failure.
+
+### Automatic run inhibition
+
+`all`, `resume` and `record` automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.
 
 ### Recording quality and reproducibility
 
@@ -368,6 +374,21 @@ The standalone script enables SmartGit by default, unlike the automation. If usi
 
 Synthetic data is stored in `~/.local/share/hc-desktop-workload` by default. The local HTTP server binds to loopback, although applications may independently access the internet. Graphics and hardware decoding checks are best-effort. Leave the session unlocked and unattended while the workload is running.
 
+#### Targeted desktop input
+
+Mouse activity targets the workload window by caption, activates it through KWin and uses bounded relative pointer corrections based on the compositor's logical cursor position. Before scrolling, the script checks focus and stacking order at the pointer. If the target cannot be verified, interaction is skipped with a warning rather than scrolling an unrelated window. This requires `python-dbus` and `python-gobject` when KWin and input are enabled. No persistent helper or periodic monitoring is used. GPU and video window sizes are unchanged. Do not interact with the desktop during automated input; a window appearing after verification can still intercept input. Existing run snapshots retain their original workload script. No dataset regeneration is needed.
+
+Per-application pointer targets can be overridden in `config.conf` (or via environment for standalone runs). Values are X:Y percentages of window geometry, each from 10 to 90. The original v0.7 mouse movement amplitudes are restored; the pointer is repositioned and verified before scrolling. Targets are geometric estimates, not UI element detection.
+
+```bash
+SCROLL_TARGET_BRAVE="55:60"
+SCROLL_TARGET_DOLPHIN="65:60"
+SCROLL_TARGET_KATE="60:55"
+SCROLL_TARGET_WRITER="50:55"
+SCROLL_TARGET_DRAW="45:55"
+SCROLL_TARGET_SMARTGIT="50:30"
+```
+
 ### Gaming workload
 
 The gaming workload runs Xonotic SDL in a temporary user directory with local bot matches, automatic spectating and map rotation. It targets basic gaming-related kernel activity, not FPS benchmarking or comprehensive coverage of modern Vulkan/Proton games. No performance gain is guaranteed. It requires hardware-accelerated OpenGL and a working Wayland session. Install Xonotic only if gaming is enabled:
@@ -470,6 +491,8 @@ Example Arch Linux package names:
 sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
 ```
 
+`python-dbus` is required for automatic run inhibition. `python-gobject` is required for targeted desktop input when KWin and input are enabled.
+
 Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
 
 A compatible LLVM toolchain providing `llvm-profgen` and `llvm-profdata` with kernel profiling and extbinary support is required. Set `LLVM_DIR` to its installation prefix (for example `/usr` if the packaged tools meet these requirements).
@@ -493,7 +516,7 @@ The LLVM workload requires a [tc-build](https://github.com/ClangBuiltLinux/tc-bu
 ### Desktop workload
 
 ```sh
-sudo pacman -S --needed python git tar zstd ripgrep dbus qt6-tools dolphin kate konsole ydotool libreoffice-fresh curl ffmpeg mpv vkmark glmark2
+sudo pacman -S --needed python python-dbus python-gobject git tar zstd ripgrep dbus qt6-tools dolphin kate konsole ydotool libreoffice-fresh curl ffmpeg mpv vkmark glmark2
 ```
 
 A working Plasma Wayland session, suitable graphics and video decoding drivers, and ydotoold with access to `/dev/uinput` are required. Check the service provided by your package. For installations providing a user unit:
@@ -514,9 +537,9 @@ Configuration files are trusted Bash code and are loaded in this order:
 
 1. `defaults.conf` — general defaults.
 2. `config.conf` — personal paths and settings.
-3. `presets/<name>.conf` — workload-specific settings and weights.
+3. `presets/<name>.conf` — workload selection and weights.
 
-Later settings override earlier ones. To customize preset weights, copy an existing preset to a new name and select it explicitly.
+Later settings override earlier ones. Workload durations and pointer targets belong in `config.conf`, not in the supplied presets. Existing runs retain their saved configuration when resumed. To customize preset weights, copy an existing preset to a new name and select it explicitly.
 
 Important settings:
 
@@ -532,6 +555,8 @@ Important settings:
 | `SCHBENCH_ARGS` | Automatic or manual schbench arguments. |
 | `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
+| `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (both default to 1800). |
+| `SCROLL_TARGET_*` | Per-application pointer targets; see [Targeted desktop input](#targeted-desktop-input). |
 | `DESKTOP_ENABLE_*` | Optional desktop workload components. |
 | `EXPECTED_KERNEL_SUFFIX` | Optional kernel release suffix check. Empty disables only the suffix check, not build-ID validation. |
 
@@ -546,22 +571,3 @@ You are free to use, modify and redistribute this project under the terms of the
 The license applies to the project source code, configuration files and documentation, including the older desktop workload scripts. External programs remain subject to their respective licenses.
 
 See the [LICENSE](LICENSE) file for the full license terms.
-
-### Automatic run inhibition
-
-`all`, `resume` and `record` automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.
-
-### Targeted desktop input (v0.9)
-
-Mouse activity targets the workload window by caption, activates it through KWin and uses bounded relative pointer corrections based on the compositor's logical cursor position. Before scrolling, the script checks focus and stacking order at the pointer. If the target cannot be verified, interaction is skipped with a warning rather than scrolling an unrelated window. This requires `python-dbus` and `python-gobject` when KWin and input are enabled. No persistent helper or periodic monitoring is used. GPU and video window sizes are unchanged. Do not interact with the desktop during automated input; a window appearing after verification can still intercept input. Existing run snapshots retain their original workload script. No dataset regeneration is needed.
-
-Per-application pointer targets can be overridden in `config.conf` (or via environment for standalone runs). Values are X:Y percentages of window geometry, each from 10 to 90. The original v0.7 mouse movement amplitudes are restored; the pointer is repositioned and verified before scrolling. Targets are geometric estimates, not UI element detection.
-
-```bash
-SCROLL_TARGET_BRAVE="55:60"
-SCROLL_TARGET_DOLPHIN="65:60"
-SCROLL_TARGET_KATE="60:55"
-SCROLL_TARGET_WRITER="50:55"
-SCROLL_TARGET_DRAW="45:55"
-SCROLL_TARGET_SMARTGIT="50:30"
-```
