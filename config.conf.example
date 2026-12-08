@@ -27,3 +27,11 @@
 # XONOTIC_MATCH_MINUTES=5
 # XONOTIC_SPECTATE_DELAY=10
 # XONOTIC_MAPS="afterslime darkzone glowplant stormkeep warfare xoylent"
+
+# Optional per-application scroll targets (X:Y percentages)
+# SCROLL_TARGET_BRAVE="55:60"
+# SCROLL_TARGET_DOLPHIN="65:60"
+# SCROLL_TARGET_KATE="60:55"
+# SCROLL_TARGET_WRITER="50:55"
+# SCROLL_TARGET_DRAW="45:55"
+# SCROLL_TARGET_SMARTGIT="50:30"

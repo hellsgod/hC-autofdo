@@ -1,3 +1,8 @@
+## v1.2.4 – Application-specific pointer targets
+
+- Desktop workload v0.9: configurable per-application targets and restored v0.7 mouse movement amplitudes.
+- Retain target verification before scrolling and snapshot target settings.
+
 ## v1.2.3 – Targeted desktop input
 
 - Desktop workload v0.8: activate explicit target windows and verify pointer position before scrolling; skip unverifiable targets.
