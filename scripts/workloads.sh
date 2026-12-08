@@ -24,7 +24,7 @@ record_workload() {
  [[ -s $out ]] || return 1; mv -- "$out" "$RUN/perf/perf-$n.data"
 }
 
-# Non-invasive check for the supported v0.6/v0.7 desktop workload.
+# Non-invasive check for the supported v0.6/v0.7/v0.8 desktop workload.
 desktop_check() {
  local d=${WORKDIR:-$HOME/.local/share/hc-desktop-workload} c
  local -a deps=(tar zstd rg setsid dbus-run-session flock python3)
@@ -39,6 +39,9 @@ desktop_check() {
  fi
  if [[ ${ENABLE_INPUT:-true} == true ]]; then
   deps+=(ydotool)
+  if [[ ${ENABLE_KWIN:-true} == true && ${ENABLE_APPLICATIONS:-true} == true ]] && grep -q "^position_pointer()" "$DESKTOP_SCRIPT"; then
+   python3 -c "import dbus; from gi.repository import GLib" || die "Install python-dbus and python-gobject for targeted input"
+  fi
   pgrep -u "$UID" -x ydotoold >/dev/null || echo 'WARNING: user ydotoold not detected; verify daemon/socket access'
  fi
  if [[ ${ENABLE_HEAVY_APPLICATIONS:-true} == true ]]; then

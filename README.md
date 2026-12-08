@@ -49,7 +49,7 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 5. If using the desktop workload, prepare its synthetic data:
 
    ```sh
-   ./workloads/desktop-workload-v0.7.sh prepare-all
+   ./workloads/desktop-workload-v0.8.sh prepare-all
    ```
 
 Run as a normal user with sudo access for profiling. Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
@@ -353,7 +353,7 @@ I developed the desktop workload to capture kernel activity beyond compilation a
 Prepare the synthetic datasets:
 
 ```sh
-./workloads/desktop-workload-v0.7.sh prepare-all
+./workloads/desktop-workload-v0.8.sh prepare-all
 ```
 
 Complete existing datasets are reused. Interrupted new preparation can be retried; incomplete datasets that cannot be reused must be backed up and moved aside manually. Individual `prepare`, `prepare-heavy` and `prepare-media` commands are available for targeted preparation. Heavy preparation uses git even without SmartGit; media preparation is needed for playback.
@@ -361,7 +361,7 @@ Complete existing datasets are reused. Interrupted new preparation can be retrie
 For a short standalone run without SmartGit:
 
 ```sh
-ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v0.7.sh run
+ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v0.8.sh run
 ```
 
 The standalone script enables SmartGit by default, unlike the automation. If using SmartGit, complete its initial setup in the isolated workload home first.
@@ -467,7 +467,7 @@ Ensure the directory is on a disk-backed filesystem and has sufficient free spac
 Example Arch Linux package names:
 
 ```sh
-sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus binutils perf sudo git
+sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
 ```
 
 Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
@@ -550,3 +550,7 @@ See the [LICENSE](LICENSE) file for the full license terms.
 ### Automatic run inhibition
 
 `all`, `resume` and `record` automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.
+
+### Targeted desktop input (v0.8)
+
+Mouse activity targets the workload window by caption, activates it through KWin and uses bounded relative pointer corrections based on the compositor's logical cursor position. Before scrolling, the script checks focus and stacking order at the pointer. If the target cannot be verified, interaction is skipped with a warning rather than scrolling an unrelated window. This requires `python-dbus` and `python-gobject` when KWin and input are enabled. No persistent helper or periodic monitoring is used. GPU and video window sizes are unchanged. Do not interact with the desktop during automated input; a window appearing after verification can still intercept input. Existing run snapshots retain their original workload script. No dataset regeneration is needed.

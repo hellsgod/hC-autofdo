@@ -1,3 +1,9 @@
+## v1.2.3 – Targeted desktop input
+
+- Desktop workload v0.8: activate explicit target windows and verify pointer position before scrolling; skip unverifiable targets.
+- Use bounded KWin/ydotool feedback with a short-lived D-Bus helper; requires python-gobject for targeted input.
+- Preserve existing datasets, GPU/video settings, presets and run snapshots.
+
 ## v1.2.2 – Desktop duration configuration fix
 
 - Remove redundant desktop duration assignments from presets so defaults.conf and config.conf control the duration.

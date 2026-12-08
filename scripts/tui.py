@@ -80,7 +80,7 @@ class UI:
             pos=max(0,min(pos,len(visible)-1))
             h,w=self.s.getmaxyx(); count=max(1,h-7)
             offset=max(0,min(offset,pos)); offset=max(offset,pos-count+1)
-            self.s.erase(); self.line(0,'hC-AutoFDO v1.2.2',curses.A_BOLD); self.line(2,title,curses.A_BOLD)
+            self.s.erase(); self.line(0,'hC-AutoFDO v1.2.3',curses.A_BOLD); self.line(2,title,curses.A_BOLD)
             self.line(3, f'Filter: {query} | Selected: {len(selected)}' if multi else f'Filter: {query}' if search else '')
             for y,i in enumerate(visible[offset:offset+count],4):
                 prefix=('[x] ' if i in selected else '[ ] ') if multi else ''

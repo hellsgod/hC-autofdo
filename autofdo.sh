@@ -129,7 +129,7 @@ check(){
   [[ $(realpath -m "$LLVM_BENCH_DIR") != $(realpath -m "$LLVM_DIR") ]] || die 'Benchmark install overlaps active LLVM'
  fi
  if active schbench; then command -v schbench >/dev/null || die 'Missing schbench'; fi
- if active desktop; then [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'; if [[ $DESKTOP_SCRIPT == */desktop-workload-v0.6.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.7.sh || $DESKTOP_SCRIPT == "${RUN:-}/desktop-workload.sh" && $(grep -c ENABLE_VULKAN "$DESKTOP_SCRIPT") -gt 0 ]]; then desktop_check; fi; fi
+ if active desktop; then [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'; if [[ $DESKTOP_SCRIPT == */desktop-workload-v0.6.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.7.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.8.sh || $DESKTOP_SCRIPT == "${RUN:-}/desktop-workload.sh" && $(grep -c ENABLE_VULKAN "$DESKTOP_SCRIPT") -gt 0 ]]; then desktop_check; fi; fi
  if active gaming; then gaming_workload check; fi
  space "$BASE" "$MIN_FREE_GIB"
  echo 'Preflight passed (privileged branch-stack test runs before recording).'
@@ -147,7 +147,7 @@ new_run(){
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v1.2.2"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v1.2.3"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
 load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
