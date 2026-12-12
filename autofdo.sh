@@ -3,6 +3,8 @@
 # Copyright (C) 2026 hellsgod
 set -Eeuo pipefail
 BASE=$(cd -- "$(dirname -- "$0")" && pwd)
+VERSION=$(<"$BASE/VERSION")
+if [[ ${1:-} == --version ]]; then echo "hC-AutoFDO v$VERSION"; exit; fi
 if [[ ${1:-} == tui || ( $# == 0 && -t 0 && -t 1 ) ]]; then
  [[ $# -le 1 ]] || { echo 'Usage: autofdo.sh tui' >&2; exit 1; }
  [[ $EUID != 0 ]] || { echo 'Run as normal user.' >&2; exit 1; }
@@ -28,36 +30,21 @@ fi
 source "$BASE/scripts/workloads.sh"
 ALL_NAMES=(kernel llvm schbench desktop gaming)
 NAMES=()
-SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 270"
-DESKTOP_ENABLE_SMARTGIT=true
-DESKTOP_ENABLE_BRAVE=true
-DESKTOP_ENABLE_WRITER=true
-DESKTOP_ENABLE_DRAW=true
-DESKTOP_ENABLE_NETWORK=true
-DESKTOP_ENABLE_MEDIA=true
-DESKTOP_ENABLE_PERSISTENT=true
-DESKTOP_MEDIA_SECONDS=20
-DESKTOP_MEDIA_HWDEC=auto-safe
-DESKTOP_ENABLE_VULKAN=true
-DESKTOP_ENABLE_OPENGL=true
-DESKTOP_VULKAN_SECONDS=40
-DESKTOP_OPENGL_SECONDS=40
-DESKTOP_GPU_RESOLUTION=1280x720
 PRESET=default
 RELEASE_BALANCED_WEIGHTS=
-PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k
-PERF_EVENT_OPTION=--pfm-events
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID != 0 ]] || die 'Run as normal user.'
 # Wrap only recording workflows; the TUI itself and analysis-only commands stay uninhibited.
 case ${1:-} in
- all|resume|record)
+ all|record)
   if [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
    exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "$@"
   fi;;
 esac
-mkdir -p "$BASE/runs"
-exec 9>"$BASE/.lock"; flock -n 9 || die 'Another run is active.'
+if [[ ${1:-} != _preset_weights ]]; then
+ mkdir -p "$BASE/runs"
+ exec 9>"$BASE/.lock"; flock -n 9 || die 'Another run is active.'
+fi
 source "$BASE/defaults.conf"
 [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
 cmd=${1:-help}; shift || :
@@ -97,6 +84,17 @@ select_names(){
  (( total > 0 )) || die 'At least one positive weight required'
 }
 active(){ [[ " ${NAMES[*]} " == *" $1 "* ]]; }
+if [[ $cmd == _preset_weights ]]; then
+ # Each preview starts from the same defaults and trusted local settings.
+ for preset in "$@"; do
+  (
+   apply_preset "$preset" >/dev/null
+   select_names
+   echo "$preset $WEIGHT_KERNEL $WEIGHT_LLVM $WEIGHT_SCHBENCH $WEIGHT_DESKTOP $WEIGHT_GAMING"
+  )
+ done
+ exit
+fi
 if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  apply_preset "${requested_preset:-balanced}"
  if [[ $PRESET == development-release ]]; then
@@ -105,7 +103,7 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  resolve_settings
  select_names
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
-case $cmd in help|-h|--help) echo 'Usage: autofdo.sh [tui] | report RUN_OR_COMPARISON [--redact] [--output FILE] | check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | subsystems RUN | compare RUN_A RUN_B --output DIR [--preset NAME] | multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT] | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
+case $cmd in help|-h|--help) echo 'Usage: autofdo.sh --version | [tui] | report RUN_OR_COMPARISON [--redact] [--output FILE] | check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | subsystems RUN | compare RUN_A RUN_B --output DIR [--preset NAME] | multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT] | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
 check_kernel(){
  [[ -z $EXPECTED_KERNEL_SUFFIX || $(uname -r) == *"$EXPECTED_KERNEL_SUFFIX" ]] || die "Wrong kernel: $(uname -r)"
@@ -129,7 +127,10 @@ check(){
   [[ $(realpath -m "$LLVM_BENCH_DIR") != $(realpath -m "$LLVM_DIR") ]] || die 'Benchmark install overlaps active LLVM'
  fi
  if active schbench; then command -v schbench >/dev/null || die 'Missing schbench'; fi
- if active desktop; then [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'; if [[ $DESKTOP_SCRIPT == */desktop-workload-v0.6.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.7.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.8.sh || $DESKTOP_SCRIPT == */desktop-workload-v0.9.sh || $DESKTOP_SCRIPT == "${RUN:-}/desktop-workload.sh" && $(grep -c ENABLE_VULKAN "$DESKTOP_SCRIPT") -gt 0 ]]; then desktop_check; fi; fi
+ if active desktop; then
+  [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'
+  if grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; fi
+ fi
  if active gaming; then gaming_workload check; fi
  space "$BASE" "$MIN_FREE_GIB"
  echo 'Preflight passed (privileged branch-stack test runs before recording).'
@@ -147,7 +148,7 @@ new_run(){
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
- { echo "hC AutoFDO v1.2.4"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ { echo "hC AutoFDO v$VERSION"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  echo "Run: $RUN"
 }
 load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
@@ -165,6 +166,18 @@ if [[ $cmd == merge && -n $requested_preset ]]; then
  [[ $requested_preset != development-release ]] || die "Use development or balanced for a manual merge"
  saved_llvm=$LLVM_DIR; apply_preset "$requested_preset"; LLVM_DIR=$saved_llvm; select_names; MERGE_LABEL=$requested_preset
 fi
+# Re-enter through the inhibitor only if this resume still needs perf.
+# Recheck under the project lock in the child before doing any work.
+pending=()
+if [[ $cmd == resume ]]; then
+ for n in "${NAMES[@]}"; do
+  if [[ ! -s $RUN/perf/perf-$n.data ]]; then pending+=("$n"); fi
+ done
+ if (( ${#pending[@]} )) && [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
+  exec 9>&-
+  exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" resume "$RUN"
+ fi
+fi
 exec > >(tee -a "$RUN/logs/session.log") 2>&1
 restore(){ local rc=$?; trap - EXIT; if [[ -n ${keeper:-} ]]; then kill "$keeper" 2>/dev/null || :; fi; if [[ ${PERMS:-0} == 1 ]]; then sudo -n sysctl -w "kernel.kptr_restrict=$OLD_KPTR" "kernel.perf_event_paranoid=$OLD_PERF" || echo "WARNING: restore manually: sudo sysctl -w kernel.kptr_restrict=$OLD_KPTR kernel.perf_event_paranoid=$OLD_PERF" >&2; fi; exit "$rc"; }
 trap restore EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -177,7 +190,7 @@ permissions(){
 }
 stats_one(){
  local n=$1
- if [[ -s $RUN/logs/perf-stats-$n.txt ]]; then :
+ if [[ -s $RUN/logs/perf-stats-$n.txt && ! $RUN/perf/perf-$n.data -nt $RUN/logs/perf-stats-$n.txt ]]; then :
  elif ! LC_ALL=C perf report --stdio --stats -i "$RUN/perf/perf-$n.data" > "$RUN/logs/perf-stats-$n.txt.partial" 2> "$RUN/logs/perf-stats-$n.stderr"; then
   echo "WARNING: perf statistics failed for $n" >&2; return 0
  else
@@ -187,53 +200,63 @@ stats_one(){
 }
 record_one(){ local n=$1; [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'; record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"; stats_one "$n"; }
 convert_one(){ local n=$1; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$n.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$n.afdo.partial ]]; mv "$RUN/profiles/$n.afdo.partial" "$RUN/profiles/$n.afdo"; }
-stats_label(){ if [[ $1 == gaming ]]; then echo gaming-workload; else echo "$1"; fi; }
-analyze_one(){ local n=$1; stats_one "$n"; "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"; mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"; python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$(stats_label "$n")"; }
-merge(){ python3 "$BASE/scripts/merge.py" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$MERGE_LABEL"; }
+analysis(){
+ python3 "$BASE/scripts/merge.py" "$cmd" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$@"
+}
+merge(){
+ analysis "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$MERGE_LABEL"
+}
 case $cmd in
- all|resume|record)
- if [[ $cmd == record ]]; then NAMES=("$n"); fi
- check "$RUN/vmlinux.unstripped"; permissions
- # Keep sudo timestamp alive during long builds; never prompt in background.
- (while sleep 45; do sudo -n -v || exit; done) & keeper=$!
- trap restore EXIT
- if [[ $cmd == record ]]; then record_one "$n"; else for n in "${NAMES[@]}"; do [[ -s $RUN/perf/perf-$n.data ]] || record_one "$n"; done; fi
- kill "$keeper" 2>/dev/null || :; sudo -n sysctl -w "kernel.kptr_restrict=$OLD_KPTR" "kernel.perf_event_paranoid=$OLD_PERF"; PERMS=0; trap restore EXIT
- ;;
+ all) pending=("${NAMES[@]}");;
+ record) pending=("$n");;
 esac
-case $cmd in all|resume|convert) for n in "${NAMES[@]}"; do if [[ $cmd != resume || ! -s $RUN/profiles/$n.afdo ]]; then convert_one "$n"; fi; done;; esac
-case $cmd in all|resume|analyze) for n in "${NAMES[@]}"; do analyze_one "$n"; done;; esac
-case $cmd in all|resume|merge)
- merge_if_needed(){
-  local suffix=${MERGE_LABEL:+-$MERGE_LABEL}
-  if [[ $cmd != resume || ! -s $RUN/hC$suffix.afdo || ! -s $RUN/summary$suffix.txt ]]; then merge; fi
- }
- merge_if_needed
- if [[ $PRESET == development-release && ( $cmd == all || -z $requested_preset ) ]]; then
-  read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP WEIGHT_GAMING <<< "$RELEASE_BALANCED_WEIGHTS"
-  WEIGHT_GAMING=${WEIGHT_GAMING:-0}
-  select_names; MERGE_LABEL=balanced; merge_if_needed
- fi;; esac
-if [[ $cmd == profile-stats ]]; then
- found=0
- for n in "${ALL_NAMES[@]}"; do
-  [[ -s $RUN/profiles/$n.afdo ]] || continue
-  found=1
-  "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$RUN/profiles/$n.afdo" > "$RUN/analysis/$n.txt.partial"
-  mv "$RUN/analysis/$n.txt.partial" "$RUN/analysis/$n.txt"
-  python3 "$BASE/scripts/profile_stats.py" "$RUN/analysis/$n.txt" "$RUN/analysis/profile-stats-$(stats_label "$n")"
- done
- for p in "$RUN"/hC.afdo "$RUN"/hC-*.afdo; do
-  [[ -s $p ]] || continue
-  found=1
-  label=${p##*/}; label=${label%.afdo}; label=${label#hC}; label=${label#-}; label=${label:-merged}
-  raw="$RUN/analysis/profile-$label.txt"
-  "$LLVM_DIR/bin/llvm-profdata" show --sample --all-functions "$p" > "$raw.partial"
-  mv "$raw.partial" "$raw"
-  python3 "$BASE/scripts/profile_stats.py" "$raw" "$RUN/analysis/profile-stats-$label"
- done
- (( found )) || die "No converted profiles found"
+if (( ${#pending[@]} )); then
+ saved_names=("${NAMES[@]}")
+ NAMES=("${pending[@]}")
+ check "$RUN/vmlinux.unstripped"
+ permissions
+ (
+  trap 'kill "${timer:-}" 2>/dev/null || :; exit 0' TERM
+  while true; do
+   sleep 45 & timer=$!
+   wait "$timer" || exit
+   unset timer
+   sudo -n -v || exit
+  done
+ ) 9>&- >/dev/null 2>&1 & keeper=$!
+ for n in "${pending[@]}"; do record_one "$n"; done
+ kill "$keeper" 2>/dev/null || :
+ unset keeper
+ sudo -n sysctl -w "kernel.kptr_restrict=$OLD_KPTR" "kernel.perf_event_paranoid=$OLD_PERF"
+ PERMS=0
+ NAMES=("${saved_names[@]}")
+elif [[ $cmd == resume ]]; then
+ echo "All recordings present. Skipping recording preflight and permissions."
 fi
+case $cmd in
+ all|resume|convert)
+  for n in "${NAMES[@]}"; do
+   if [[ $cmd != resume || ! -s $RUN/profiles/$n.afdo || $RUN/perf/perf-$n.data -nt $RUN/profiles/$n.afdo ]]; then
+    convert_one "$n"
+   fi
+   if [[ $cmd != convert && ( ! -s $RUN/analysis/perf-stats-$n.txt || $RUN/perf/perf-$n.data -nt $RUN/analysis/perf-stats-$n.txt ) ]]; then stats_one "$n"; fi
+  done;;
+ analyze)
+  for n in "${NAMES[@]}"; do stats_one "$n"; done
+  analysis "${NAMES[@]}";;
+ profile-stats) analysis;;
+esac
+case $cmd in
+ all|resume|merge)
+  merge
+  if [[ $PRESET == development-release && -z $requested_preset ]]; then
+   read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP WEIGHT_GAMING <<< "$RELEASE_BALANCED_WEIGHTS"
+   WEIGHT_GAMING=${WEIGHT_GAMING:-0}
+   select_names
+   MERGE_LABEL=balanced
+   merge
+  fi;;
+esac
 case $cmd in
  subsystems) python3 "$BASE/scripts/subsystems.py" "$RUN" --llvm-dir "$LLVM_DIR";;
  all|resume|merge|analyze|profile-stats)

@@ -135,6 +135,31 @@ def context_lines(ca, cb, la, lb, differences, statuses):
     return lines
 
 
+class MetricProfile:
+    """Normalize and select the top 20 once, even for many comparisons."""
+    def __init__(self, counts, ranked=None):
+        self.total = sum(counts.values())
+        self.shares = {n: weight / self.total for n, weight in counts.items()}
+        if ranked is None:
+            ranked = sorted(counts, key=lambda n: (-counts[n], n))
+        self.top = set(ranked[:20])
+        self.top_share = 100 * sum(counts[n] for n in self.top) / self.total
+
+
+def pair_metrics(a, b):
+    common = a.shares.keys() & b.shares.keys()
+    na, nb, count = len(a.shares), len(b.shares), len(common)
+    # Retain the original summation order. Absent names contribute zero.
+    overlap = sum(min(a.shares[n], b.shares[n]) for n in sorted(common))
+    return dict(functions_a=na, functions_b=nb,
+                total_weight_a=a.total, total_weight_b=b.total,
+                common=count, new=nb-count, missing=na-count,
+                jaccard_pct=100*count/(na+nb-count), weighted_overlap_pct=100*overlap,
+                top20_overlap=len(a.top & b.top), top20_size_a=len(a.top),
+                top20_size_b=len(b.top), top20_share_a_pct=a.top_share,
+                top20_share_b_pct=b.top_share)
+
+
 def compare(a, b, pattern=None):
     ta, tb = sum(a.values()), sum(b.values())
     ra = {n:i for i,n in enumerate(sorted(a,key=lambda n:(-a[n],n)),1)}
@@ -145,7 +170,7 @@ def compare(a, b, pattern=None):
         x,y = a.get(n,0),b.get(n,0)
         pa,pb = 100*x/ta,100*y/tb
         rows.append(dict(function=n,rank_a=ra.get(n),rank_b=rb.get(n),samples_a=x,samples_b=y,share_a_pct=pa,share_b_pct=pb,delta_pp=pb-pa,rank_change=ra[n]-rb[n] if n in ra and n in rb else None,status='common' if x and y else 'new' if y else 'missing'))
-    metrics = dict(functions_a=len(a),functions_b=len(b),total_weight_a=ta,total_weight_b=tb,common=len(a.keys()&b.keys()),new=len(b.keys()-a.keys()),missing=len(a.keys()-b.keys()),jaccard_pct=100*len(a.keys()&b.keys())/len(names),weighted_overlap_pct=100*sum(min(a.get(n,0)/ta,b.get(n,0)/tb) for n in sorted(names)),top20_overlap=len(set(list(ra)[:20])&set(list(rb)[:20])),top20_size_a=min(20,len(a)),top20_size_b=min(20,len(b)),top20_share_a_pct=100*sum(a[n] for n in list(ra)[:20])/ta,top20_share_b_pct=100*sum(b[n] for n in list(rb)[:20])/tb)
+    metrics = pair_metrics(MetricProfile(a, list(ra)), MetricProfile(b, list(rb)))
     rows.sort(key=lambda r:(-abs(r['delta_pp']),r['function']))
     selected = [r for r in rows if pattern is None or pattern.search(r['function'])]
     return metrics, selected, dict(functions=len(selected),share_a_pct=sum(r['share_a_pct'] for r in selected),share_b_pct=sum(r['share_b_pct'] for r in selected))

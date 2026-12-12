@@ -1,3 +1,12 @@
+## v1.3.0 – Analysis and resume improvements
+
+- Reuse verified workload statistics across merges, including both development-release outputs. Preserve the weighting formula and output formats.
+- Compute multi-run metrics without building and sorting per-function change tables for every pair.
+- Check only pending recording workloads on resume. Skip recording setup, sudo and inhibition when all recordings exist. Refresh invalid derived outputs.
+- Read TUI preset weights through the CLI configuration path. Filter new single-workload selections by positive weight.
+- Share VERSION across metadata, TUI and --version. Correct the desktop log to v0.9 and ship only the current desktop script. Keep existing run snapshots usable.
+- Add regression tests for cached merges, recovery, mock recording, preset overrides and comparison metrics.
+
 ## v1.2.4 – Application-specific pointer targets
 
 - Desktop workload v0.9: configurable per-application targets and restored v0.7 mouse movement amplitudes.

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 hellsgod
 set -Eeuo pipefail
+VERSION=0.9
 
 # Configuration (override via environment variables)
 DURATION=${DURATION:-1800}
@@ -464,7 +465,7 @@ run() {
     fi
     local start=$SECONDS cycle=0 job phase p threads level kind heavy='' 
     RANDOM=$SEED
-    log 'Starting desktop workload v0.6. Do not use mouse while running.'
+    log "Starting desktop workload v$VERSION. Do not use mouse while running."
     while (( SECONDS-start < DURATION )); do
         cycle=$((cycle+1)); log "Cycle $cycle"
         # Six-cycle rotation: no simultaneous media and graphics workloads.

@@ -37,3 +37,18 @@ class ReportTests(unittest.TestCase):
         report='\n'.join(context_report([c,{}],'balanced',{},{}))
         for v in ('development-release','not analyzed profile weights','2 / 100.000 / 100.000','Not applicable','Unknown','WARNING: test','Consider increasing PERIOD_DESKTOP'):
             self.assertIn(v,report)
+
+class PairMetricsTests(unittest.TestCase):
+    def test_exact_equivalence(self):
+        from compare import MetricProfile, pair_metrics, compare
+        import random
+        rng = random.Random(42)
+        for size in (1, 19, 20, 21, 120):
+            a,b = [{str(n):rng.randrange(1,5) for n in rng.sample(range(160),size)} for _ in range(2)]
+            metrics = pair_metrics(MetricProfile(a),MetricProfile(b))
+            self.assertEqual(metrics,compare(a,b)[0])
+            top = lambda p: set(sorted(p,key=lambda n:(-p[n],n))[:20])
+            self.assertEqual(metrics['top20_overlap'],len(top(a)&top(b)))
+            self.assertEqual(metrics['weighted_overlap_pct'],100*sum(
+                min(a.get(n,0)/sum(a.values()),b.get(n,0)/sum(b.values()))
+                for n in sorted(a.keys() | b.keys())))

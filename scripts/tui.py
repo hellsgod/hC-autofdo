@@ -13,8 +13,19 @@ from pathlib import Path
 from compare import context
 
 BASE = Path(__file__).resolve().parent.parent
+VERSION = (BASE / 'VERSION').read_text().strip()
 PRESETS = ('balanced', 'development', 'interactive', 'gaming', 'development-release')
 WORKLOADS = ('kernel', 'llvm', 'schbench', 'desktop', 'gaming')
+
+
+def preset_weights(preset):
+    result = subprocess.run(['./autofdo.sh', '_preset_weights', preset], cwd=BASE,
+                            text=True, capture_output=True, stdin=subprocess.DEVNULL)
+    fields = result.stdout.split()
+    if result.returncode or len(fields) != 6 or fields[0] != preset or not all(
+            v.isdecimal() for v in fields[1:]):
+        raise ValueError(f'Invalid preset: {preset}')
+    return fields[1:]
 
 
 def profiles(run):
@@ -80,7 +91,7 @@ class UI:
             pos=max(0,min(pos,len(visible)-1))
             h,w=self.s.getmaxyx(); count=max(1,h-7)
             offset=max(0,min(offset,pos)); offset=max(offset,pos-count+1)
-            self.s.erase(); self.line(0,'hC-AutoFDO v1.2.4',curses.A_BOLD); self.line(2,title,curses.A_BOLD)
+            self.s.erase(); self.line(0,f'hC-AutoFDO v{VERSION}',curses.A_BOLD); self.line(2,title,curses.A_BOLD)
             self.line(3, f'Filter: {query} | Selected: {len(selected)}' if multi else f'Filter: {query}' if search else '')
             for y,i in enumerate(visible[offset:offset+count],4):
                 prefix=('[x] ' if i in selected else '[ ] ') if multi else ''
@@ -154,8 +165,21 @@ class UI:
         return self.menu('Select runs' if multi else 'Select run',[(run_label(p),p) for p in (directories(BASE/'runs') if candidates is None else candidates)],multi,True)
 
     def preset(self, merge=False):
-        weights={'balanced':'0 / 0 / 30 / 70 / 0','development':'46 / 29 / 10 / 15 / 0','interactive':'0 / 0 / 20 / 80 / 0','gaming':'0 / 0 / 15 / 25 / 60','development-release':'46 / 29 / 10 / 15 / 0 (two profiles)'}
-        return self.menu('Preset (kernel / LLVM / schbench / desktop / gaming)',[(p+' | '+weights[p],p) for p in PRESETS if not merge or p!='development-release'])
+        presets = [p for p in PRESETS if (BASE / 'presets' / f'{p}.conf').is_file()]
+        if merge:
+            presets = [p for p in presets if p != 'development-release']
+        options = []
+        for preset in presets:
+            try:
+                values = preset_weights(preset)
+            except ValueError:
+                options.append((preset + ' | invalid configuration', None))
+                continue
+            detail = ' / '.join(values)
+            if preset == 'development-release':
+                detail += ' (two profiles)'
+            options.append((f'{preset} | {detail}', preset))
+        return self.menu('Preset (kernel / LLVM / schbench / desktop / gaming)', options)
 
     def choose_profile(self, runs):
         labels=sorted(set().union(*(set(profiles(p)) for p in runs)))
@@ -226,7 +250,7 @@ class UI:
                     p=self.preset()
                     if p:
                         if a=='Record single workload':
-                            n=self.menu('Workload',[(n,n) for n in WORKLOADS])
+                            n=self.menu('Workload',[(n,n) for n,w in zip(WORKLOADS,preset_weights(p)) if int(w)])
                             if n: self.execute(['record',n,'--preset',p])
                         else: self.execute(['all' if a=='Start new run' else 'check','--preset',p])
                 elif a in ('Resume run','Manage runs','Merge profiles'):

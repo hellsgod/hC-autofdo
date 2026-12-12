@@ -27,11 +27,15 @@ def read_profile(path):
     return records, counts
 
 
-def summarize(source, prefix):
-    records, counts = read_profile(source)
+def header(records, positive, total):
+    return f'{records} records, {positive} unique positive names, {total} total LLVM sample weight'
+
+
+def summarize(source, prefix, parsed=None):
+    records, counts = parsed if parsed is not None else read_profile(source)
     rows = sorted(((name, weight) for name, weight in counts.items() if weight > 0), key=lambda row: (-row[1], row[0]))
     total = sum(counts.values())
-    lines = [f'{records} records, {len(rows)} unique positive names, {total} total LLVM sample weight',
+    lines = [header(records, len(rows), total),
              'Rank\tFunction\tSamples\tShare (%)']
     for rank, (name, weight) in enumerate(rows[:20], 1):
         lines.append(f'{rank}\t{name}\t{weight}\t{100*weight/total:.6f}')

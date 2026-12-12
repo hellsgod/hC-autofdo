@@ -10,7 +10,7 @@ import re
 import statistics
 import sys
 from pathlib import Path
-from compare import load, context, context_status, applicable, compare, subsystem_comparison, WORKLOADS
+from compare import load, context, context_status, applicable, MetricProfile, pair_metrics, subsystem_comparison, WORKLOADS
 
 
 def stability(profiles, key):
@@ -114,9 +114,12 @@ def main():
     keys=sorted(set().union(*contexts)|{'PERIOD_'+n.upper() for n in WORKLOADS}|{'SCHBENCH_ARGS'})
     statuses={k:[context_status(c,label,k) for c in contexts] for k in keys}
     differences={k:[c.get(k) for c in contexts] for k in keys if any(c.get(k)!=contexts[0].get(k) for c in contexts[1:]) or len(set(statuses[k]))>1}
+    prepared = [MetricProfile(p) for p in profiles]
     pairs=[]
     for i,j in itertools.combinations(range(len(runs)),2):
-        m,_,_=compare(profiles[i],profiles[j]); pairs.append(dict(run_a=i+1,run_b=j+1,**m))
+        m = pair_metrics(prepared[i], prepared[j])
+        pairs.append(dict(run_a=i+1,run_b=j+1,**m))
+    del prepared
     functions=stability(profiles,'function')
     groups=[]; coverage=[]; unavailable=[]
     for i,(r,a,c) in enumerate(zip(runs,profiles,contexts),1):

@@ -122,7 +122,7 @@ Run lists are sorted newest first using the directory timestamp, with modificati
 
 Use **Manage runs** to inspect metadata, resume, record an individual workload, convert, analyze, generate function or subsystem statistics, merge or access HTML reports. Use **HTML reports → Comparisons** to revisit existing comparisons. Reports are generated offline and the browser is opened only on request.
 
-Every executed command is previewed and requires confirmation. The TUI temporarily returns to the normal terminal while the command runs, shows its exit status and returns to the menu. Existing derived files may be refreshed by the original commands. The TUI does not bypass preflight checks, locking or permission handling. Configuration editing is file-based, and preset previews describe shipped presets rather than arbitrary local modifications. Custom presets and arbitrary archive paths can be used through Expert Mode.
+Every executed command is previewed and requires confirmation. The TUI temporarily returns to the normal terminal while the command runs, shows its exit status and returns to the menu. Existing derived files may be refreshed by the original commands. The TUI does not bypass preflight checks, locking or permission handling. The preset menu reads the current weights from the same trusted configuration files as the CLI. For new single-workload runs the menu lists only workloads with positive weights. Custom presets and arbitrary archive paths can be used through Expert Mode.
 
 ## Part II – Expert Mode – Command-Line Reference
 
@@ -133,9 +133,10 @@ All commands remain available independently of the TUI. Run them from the projec
 | Command (after `./autofdo.sh`) | Purpose |
 |---|---|
 | `tui` | Launch interactive mode. |
+| `--version` | Show the installed hC-AutoFDO version. |
 | `help`, `-h`, `--help` | Show usage. |
 | `check [--preset NAME]` | Check configuration, dependencies and prepared data. |
-| `all [--preset NAME]` | Record, analyze, convert and merge selected workloads. |
+| `all [--preset NAME]` | Record, convert, analyze and merge selected workloads. |
 | `record WORKLOAD [RUN]` | Record one workload; optionally append to an existing run. |
 | `resume RUN` | Continue an existing run, skipping completed stages. |
 | `convert RUN` | Convert recordings to individual LLVM profiles. |
@@ -169,9 +170,20 @@ Workload names are `kernel`, `llvm`, `schbench`, `desktop` and `gaming`. New sin
 
 The privileged branch-stack probe runs before recording, not during `check`. A successful probe does not guarantee useful samples. The script temporarily changes perf sysctls and attempts to restore them on exit. Power loss or SIGKILL may prevent restoration; manual restoration instructions are printed on failure.
 
+### Resuming an interrupted run
+
+Use `./autofdo.sh resume runs/run-a` to finish a run with its saved configuration. Keep the original recordings, workload snapshots and matching `vmlinux.unstripped` in the run directory.
+
+- When recordings are missing, hC-AutoFDO checks the requirements of the remaining workloads and records them on the matching kernel. A zero-byte final recording needs inspection before retrying. The recorder refuses to overwrite it.
+- When all recordings are present, resume skips the recording preflight, sudo, the branch-stack probe, sysctl changes and inhibition. Conversion can still take time. Keep the system awake during a long conversion.
+- A missing, empty or older individual AFDO file triggers conversion from its recording. Missing or outdated perf statistics are refreshed when possible. Use `convert` to force conversion if you replaced a recording while preserving timestamps.
+- Resume checks SHA-256 fingerprints of the individual profiles and their TXT and TSV statistics. It reuses a merged binary when the input fingerprints, target weights, factors and output fingerprint match. Missing summaries are rebuilt. Enabled subsystem and HTML reports are refreshed.
+
+The first resume of a pre-1.3 run rebuilds derived statistics and merges with the configured LLVM tools because it has no verification data yet. Preserve copies of older derived files if you need those exact artifacts. Existing recordings are retained. To view an archived run, use `report`, `compare` or `multi-compare` directly.
+
 ### Automatic run inhibition
 
-`all`, `resume` and `record` automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.
+`all`, `record` and any `resume` that still needs to record automatically acquire a logind sleep/idle inhibitor and request desktop screen-lock and display/power-management inhibition through the session D-Bus. The locks are held through the entire command, including conversion and analysis where applicable, and released on exit. No polling or synthetic input is used. Run as the normal desktop user. `python-dbus` is required. Failure to acquire the logind inhibitor stops the run; unavailable desktop inhibitors produce warnings. Manual/forced sleep, lid policies and desktop-specific behavior may override inhibition. The TUI menu and analysis-only commands do not hold inhibitors.
 
 ### Recording quality and reproducibility
 
@@ -193,7 +205,9 @@ To analyze existing profiles, including older runs, without recording or merging
 ./autofdo.sh profile-stats runs/<run-directory>
 ```
 
-This regenerates standalone statistics for available profiles without rewriting existing summaries or AFDO files. The complete run directory and a compatible LLVM toolchain are required. A manual merge also produces the new summary and statistics. Differences in function weights are not evidence of a performance improvement by themselves.
+The small `analysis/*.state.json` files store verification data for statistics and merges. Deleting them forces regeneration on the next resume. An explicit `merge` always runs the merger and can reuse verified individual statistics. The raw LLVM text dumps are for inspection only. Use `profile-stats` to force a fresh export from the binaries.
+
+The `profile-stats` command regenerates standalone statistics for available profiles without rewriting existing summaries or AFDO files. The complete run directory and a compatible LLVM toolchain are required. A manual merge also produces the new summary and statistics. Differences in function weights are not evidence of a performance improvement by themselves.
 
 #### Sampling period tuning
 
@@ -293,8 +307,7 @@ Input runs are not modified. The command is manual and does not change profiling
 
 Outputs: `multi-comparison.txt`, `multi-comparison.json`, `pairwise.tsv`,
 `weighted-overlap-matrix.tsv`, `function-stability.tsv`, and, when available,
-`subsystem-stability.tsv`. Run numbers correspond to command-line order. All
-pairwise metrics use the existing comparison algorithm. Each run contributes
+`subsystem-stability.tsv`. Run numbers correspond to command-line order. Each run is normalized once and its top 20 are selected once. Pairwise metrics use the same definitions as `compare`. For detailed function changes between two runs, use `compare`. Each run contributes
 equally after normalization to 100%; absent functions/categories contribute zero.
 Presence means positive profile weight, not source availability. Standard deviation
 uses n-1; CV is 100 times SD divided by mean. SD is in percentage points.
@@ -532,6 +545,8 @@ LibreOffice provides Writer and Draw, curl is used for network activity, FFmpeg 
 Package names are examples and have not been verified against live repositories. Allow sufficient free space for workload data, recordings and builds; preflight space thresholds are estimates.
 
 ## Configuration
+
+When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v0.9. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
 
 Configuration files are trusted Bash code and are loaded in this order:
 
