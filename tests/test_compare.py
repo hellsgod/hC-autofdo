@@ -32,3 +32,20 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(c.context_status({},'desktop','merge_weights'),'not_applicable')
         self.assertEqual(c.context_status({'recording_quality': {'desktop': None}},'desktop','recording_quality'),'unknown')
 if __name__=='__main__': unittest.main()
+
+class DesktopContextTests(unittest.TestCase):
+    def test_saved_and_actual_backend(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p/'logs').mkdir()
+            (p/'config.conf').write_text('DESKTOP_SCRIPT=/a/desktop-workload-v0.9.sh\n')
+            self.assertEqual(c.context(p,'desktop')['DESKTOP_WORKLOAD_VERSION'],'0.9')
+            (p/'config.conf').write_text('DESKTOP_INPUT_BACKEND=auto\n')
+            (p/'desktop-workload.sh').write_text('VERSION=1.0\n')
+            (p/'logs/record-desktop.log').write_text('[09:15:00] Desktop input backend: socket\n')
+            result=c.context(p,'desktop')
+            self.assertEqual(result['DESKTOP_WORKLOAD_VERSION'],'1.0')
+            self.assertEqual(result['DESKTOP_INPUT_BACKEND'],'auto')
+            self.assertEqual(result['DESKTOP_INPUT_ACTUAL'],'socket')
+            self.assertNotIn('DESKTOP_INPUT_ACTUAL',c.context(p,'schbench'))

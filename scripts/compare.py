@@ -58,6 +58,29 @@ def context(run, label):
     if 'desktop' in active: keys += sorted(k for k in cfg if k.startswith('DESKTOP_') and k != 'DESKTOP_SCRIPT')
     if 'gaming' in active: keys += sorted(k for k in cfg if k.startswith('XONOTIC_') or k == 'GAMING_DURATION')
     result = {k: cfg.get(k) for k in keys}
+    if 'desktop' in active:
+        log = run / 'logs' / 'record-desktop.log'
+        if log.is_file():
+            with log.open(errors='replace') as source:
+                for line in source:
+                    backend = re.search(r'Desktop input backend: (socket|cli|off)\s*$', line)
+                    if backend:
+                        result['DESKTOP_INPUT_ACTUAL'] = backend[1]
+                        break
+                    if 'Starting desktop workload' in line:
+                        break
+        snapshot = run / 'desktop-workload.sh'
+        if snapshot.is_file():
+            with snapshot.open(errors='replace') as source:
+                for _ in range(10):
+                    version = re.fullmatch(r'VERSION=([0-9.]+)', source.readline().strip())
+                    if version:
+                        result['DESKTOP_WORKLOAD_VERSION'] = version[1]
+                        break
+        if 'DESKTOP_WORKLOAD_VERSION' not in result:
+            match = re.search(r'desktop-workload-v([0-9.]+)\.sh$', cfg.get('DESKTOP_SCRIPT', ''))
+            if match:
+                result['DESKTOP_WORKLOAD_VERSION'] = match[1]
     result['recording_preset'] = cfg.get('PRESET')
     result['merge_weights'] = weights or None
     result['configured_weights'] = {n: cfg.get('WEIGHT_'+n.upper(), '0' if n == 'gaming' and cfg else None) for n in WORKLOADS} if label not in INDIVIDUAL else None

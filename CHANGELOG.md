@@ -1,3 +1,11 @@
+## v1.4.0 – Desktop workload v1.0
+
+- Keep one embedded Python helper per workload for KWin window actions, pointer checks, movement and scrolling. Preserve existing application targets, motion, timing settings and focus checks.
+- Verify the local ydotool event layout on a private socket before using ydotoold directly. Support automatic CLI fallback at startup and explicit backend selection.
+- Build the Dolphin directory in one Python invocation. The default dataset still exposes 4,096 named links.
+- Record the actual input backend and interaction counts in the desktop log. Expose the backend and workload version in comparison context.
+- Keep existing snapshots self-contained. No dataset regeneration or changes to preset weights and sampling periods are required.
+
 ## v1.3.0 – Analysis and resume improvements
 
 - Reuse verified workload statistics across merges, including both development-release outputs. Preserve the weighting formula and output formats.

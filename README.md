@@ -50,7 +50,7 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 5. If using the desktop workload, prepare its synthetic data:
 
    ```sh
-   ./workloads/desktop-workload-v0.9.sh prepare-all
+   ./workloads/desktop-workload-v1.0.sh prepare-all
    ```
 
 Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
@@ -372,7 +372,7 @@ I developed the desktop workload to capture kernel activity beyond compilation a
 Prepare the synthetic datasets:
 
 ```sh
-./workloads/desktop-workload-v0.9.sh prepare-all
+./workloads/desktop-workload-v1.0.sh prepare-all
 ```
 
 Complete existing datasets are reused. Interrupted new preparation can be retried; incomplete datasets that cannot be reused must be backed up and moved aside manually. Individual `prepare`, `prepare-heavy` and `prepare-media` commands are available for targeted preparation. Heavy preparation uses git even without SmartGit; media preparation is needed for playback.
@@ -380,7 +380,7 @@ Complete existing datasets are reused. Interrupted new preparation can be retrie
 For a short standalone run without SmartGit:
 
 ```sh
-ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v0.9.sh run
+ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v1.0.sh run
 ```
 
 The standalone script enables SmartGit by default, unlike the automation. If using SmartGit, complete its initial setup in the isolated workload home first.
@@ -389,7 +389,21 @@ Synthetic data is stored in `~/.local/share/hc-desktop-workload` by default. The
 
 #### Targeted desktop input
 
-Mouse activity targets the workload window by caption, activates it through KWin and uses bounded relative pointer corrections based on the compositor's logical cursor position. Before scrolling, the script checks focus and stacking order at the pointer. If the target cannot be verified, interaction is skipped with a warning rather than scrolling an unrelated window. This requires `python-dbus` and `python-gobject` when KWin and input are enabled. No persistent helper or periodic monitoring is used. GPU and video window sizes are unchanged. Do not interact with the desktop during automated input; a window appearing after verification can still intercept input. Existing run snapshots retain their original workload script. No dataset regeneration is needed.
+Mouse activity targets the workload window by caption, activates it through KWin and uses bounded relative pointer corrections based on the compositor's logical cursor position. Before scrolling, the script checks focus and stacking order at the pointer. If the target cannot be verified, interaction is skipped with a warning rather than scrolling an unrelated window. One embedded Python helper handles KWin actions and input for the duration of the workload. It uses a single session D-Bus connection and blocks on a command pipe between interactions. No additional user service is installed. GPU and video window sizes are unchanged. Do not interact with the desktop during automated input; a window appearing after verification can still intercept input. Existing run snapshots retain their original workload script. No dataset regeneration is needed.
+
+Each complete interaction uses 40 relative moves spaced by 80 ms pauses and 20 wheel steps with 100 ms pauses. The helper checks the target again before scrolling. Pointer correction is limited to eight attempts per check. The helper also waits 400 ms after each KWin action. Removing process startup costs can change the elapsed time and number of completed cycles.
+
+Set `DESKTOP_INPUT_BACKEND` in `config.conf` or in the environment for standalone runs.
+
+| Value | Behaviour |
+|---|---|
+| `auto` (default) | Check the installed ydotool client with two zero-delta commands sent to a private test socket. Use the daemon socket if the packets match and connection succeeds. Otherwise use the CLI. |
+| `socket` | Require a compatible client and a working daemon socket. Fail on startup if either check fails. |
+| `cli` | Run ydotool for each move and wheel step. KWin and pauses still use the persistent helper. |
+
+The socket path follows `YDOTOOL_SOCKET`, then `$XDG_RUNTIME_DIR/.ydotool_socket`, then `/tmp/.ydotool_socket` when no runtime directory is set. Both paths use ydotoold. The native event encoding follows the Linux [ydotool client](https://github.com/ReimuNotMoe/ydotool/blob/master/Client/ydotool.c) and [mousemove implementation](https://github.com/ReimuNotMoe/ydotool/blob/master/Client/tool_mousemove.c). A send error during an interaction aborts the workload to prevent duplicate input. Use `cli` for a new run if the installed daemon is incompatible.
+
+Check `logs/record-desktop.log` for `Desktop input backend` at startup and for the final counts of moves, wheel steps, corrections and skipped interactions. Compare reports show the configured and actual backend and the desktop workload version when available. A CLI run with v1.0 still includes the faster Dolphin setup and helper. For a full comparison against v0.9, use a saved v1.3.0 run with matching settings.
 
 Per-application pointer targets can be overridden in `config.conf` (or via environment for standalone runs). Values are X:Y percentages of window geometry, each from 10 to 90. The original v0.7 mouse movement amplitudes are restored; the pointer is repositioned and verified before scrolling. Targets are geometric estimates, not UI element detection.
 
@@ -504,7 +518,7 @@ Example Arch Linux package names:
 sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
 ```
 
-`python-dbus` is required for automatic run inhibition. `python-gobject` is required for targeted desktop input when KWin and input are enabled.
+`python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.0 whenever KWin and application automation are enabled.
 
 Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
 
@@ -546,7 +560,7 @@ Package names are examples and have not been verified against live repositories.
 
 ## Configuration
 
-When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v0.9. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
+When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v1.0. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
 
 Configuration files are trusted Bash code and are loaded in this order:
 
@@ -571,6 +585,7 @@ Important settings:
 | `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
 | `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (both default to 1800). |
+| `DESKTOP_INPUT_BACKEND` | Choose `auto`, `socket` or `cli` for desktop mouse input. |
 | `SCROLL_TARGET_*` | Per-application pointer targets; see [Targeted desktop input](#targeted-desktop-input). |
 | `DESKTOP_ENABLE_*` | Optional desktop workload components. |
 | `EXPECTED_KERNEL_SUFFIX` | Optional kernel release suffix check. Empty disables only the suffix check, not build-ID validation. |
