@@ -142,7 +142,7 @@ new_run(){
  mkdir "$RUN"/{perf,profiles,analysis,logs}
  # Store resolved values rather than re-evaluating the current preset later.
  local k
- for k in DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS; do
+ for k in DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS; do
   printf '%s=%q\n' "$k" "${!k}"
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
@@ -198,7 +198,18 @@ stats_one(){
  fi
  python3 "$BASE/scripts/perf-stats.py" "$RUN/logs/perf-stats-$n.txt" "$PERF_EVENT" "$n" | tee "$RUN/analysis/perf-stats-$n.txt"
 }
-record_one(){ local n=$1; [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'; record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"; stats_one "$n"; }
+record_one(){
+ local n=$1
+ [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'
+ if [[ $n == desktop ]]; then
+  python3 "$BASE/scripts/desktop_context.py" "$RUN" before "${WORKDIR:-$HOME/.local/share/hc-desktop-workload}" || echo 'WARNING: Desktop context unavailable'
+ fi
+ record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"
+ if [[ $n == desktop ]]; then
+  python3 "$BASE/scripts/desktop_context.py" "$RUN" after || echo 'WARNING: Desktop counters unavailable'
+ fi
+ stats_one "$n"
+}
 convert_one(){ local n=$1; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$n.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$n.afdo.partial ]]; mv "$RUN/profiles/$n.afdo.partial" "$RUN/profiles/$n.afdo"; }
 analysis(){
  python3 "$BASE/scripts/merge.py" "$cmd" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$@"

@@ -32,12 +32,22 @@ def handle(conn, sender, path, interface, method, params, invocation):
         invocation.return_value(GLib.Variant('(b)', (True,)))
     else:
         invocation.return_value(None)
-        match = re.search(r'JSON.stringify\(\[(\d+),r\]',state[0])
-        if match:
-            seq = match[1]
-            payload = '['+seq+',{"safe":true,"dx":0,"dy":0}]'
-            bus.call(sender,'/Pointer','org.hc.Workload.Pointer','Result',
-                     GLib.Variant('(s)',(payload,)),None,0,2000,None,None)
+        match = re.search(r"next\((\d+), 'ready'\);",state[0])
+        assert match
+        send_next(sender,int(match[1]),'ready')
+
+
+def send_next(sender, seq, result):
+    import json
+    def handle_reply(conn, reply):
+        message = conn.call_finish(reply).unpack()[0]
+        if message:
+            q=json.loads(message)
+            value={'safe':True,'dx':0,'dy':0} if q['op']=='position' else 'done'
+            send_next(sender,q['seq'],value)
+    payload = json.dumps([seq,result])
+    bus.call(sender,'/Pointer','org.hc.Workload.Pointer','Next',
+             GLib.Variant('(s)',(payload,)),None,0,12000,None,handle_reply)
 
 
 info = Gio.DBusNodeInfo.new_for_xml(xml)
@@ -78,7 +88,7 @@ input_activity smartgit
 helper_stop
 """
     env = dict(os.environ, PATH=tmp+':'+str(Path(sys.executable).parent)+':'+os.environ['PATH'],
-               YDOTOOL_SOCKET=tmp+'/daemon',DESKTOP_INPUT_BACKEND='socket',
+               YDOTOOL_SOCKET=tmp+'/daemon',DESKTOP_INPUT_BACKEND='socket',DESKTOP_KWIN_MODE='persistent',
                ENABLE_APPLICATIONS='true',ENABLE_INPUT='true',ENABLE_SCROLL='true',ENABLE_KWIN='true')
     child = subprocess.Popen(['bash','-c',script,'bash',tmp],env=env)
     def done(pid,status):
@@ -89,7 +99,7 @@ helper_stop
     loop.run()
     assert child.returncode == 0, child.returncode
     assert len(set(sender for _,sender in calls)) == 1
-    assert [method for method,_ in calls] == ['loadScript','run','unloadScript']*3
+    assert [method for method,_ in calls] == ['loadScript','run','unloadScript']
     assert len(events) == 180, len(events)
     assert events[:3] == [(2,0,24),(2,1,12),(0,0,0)]
     assert events[-3:] == [(2,6,0),(2,8,-1),(0,0,0)]

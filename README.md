@@ -50,7 +50,7 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 5. If using the desktop workload, prepare its synthetic data:
 
    ```sh
-   ./workloads/desktop-workload-v1.0.sh prepare-all
+   ./workloads/desktop-workload-v1.1.1.sh prepare-all
    ```
 
 Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
@@ -372,7 +372,7 @@ I developed the desktop workload to capture kernel activity beyond compilation a
 Prepare the synthetic datasets:
 
 ```sh
-./workloads/desktop-workload-v1.0.sh prepare-all
+./workloads/desktop-workload-v1.1.1.sh prepare-all
 ```
 
 Complete existing datasets are reused. Interrupted new preparation can be retried; incomplete datasets that cannot be reused must be backed up and moved aside manually. Individual `prepare`, `prepare-heavy` and `prepare-media` commands are available for targeted preparation. Heavy preparation uses git even without SmartGit; media preparation is needed for playback.
@@ -380,7 +380,7 @@ Complete existing datasets are reused. Interrupted new preparation can be retrie
 For a short standalone run without SmartGit:
 
 ```sh
-ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v1.0.sh run
+ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v1.1.1.sh run
 ```
 
 The standalone script enables SmartGit by default, unlike the automation. If using SmartGit, complete its initial setup in the isolated workload home first.
@@ -403,7 +403,15 @@ Set `DESKTOP_INPUT_BACKEND` in `config.conf` or in the environment for standalon
 
 The socket path follows `YDOTOOL_SOCKET`, then `$XDG_RUNTIME_DIR/.ydotool_socket`, then `/tmp/.ydotool_socket` when no runtime directory is set. Both paths use ydotoold. The native event encoding follows the Linux [ydotool client](https://github.com/ReimuNotMoe/ydotool/blob/master/Client/ydotool.c) and [mousemove implementation](https://github.com/ReimuNotMoe/ydotool/blob/master/Client/tool_mousemove.c). A send error during an interaction aborts the workload to prevent duplicate input. Use `cli` for a new run if the installed daemon is incompatible.
 
-Check `logs/record-desktop.log` for `Desktop input backend` at startup and for the final counts of moves, wheel steps, corrections and skipped interactions. Compare reports show the configured and actual backend and the desktop workload version when available. A CLI run with v1.0 still includes the faster Dolphin setup and helper. For a full comparison against v0.9, use a saved v1.3.0 run with matching settings.
+#### KWin automation and recording context
+
+When Brave stays open across cycles, the helper checks for its workload window before the first maximize request. If it is missing, the helper checks again every 100 ms for up to three seconds. A ready window incurs no extra sleep. After a timeout the usual focus and pointer checks still apply. Later cycles skip this startup check.
+
+The default `DESKTOP_KWIN_MODE=persistent` reuses a KWin script for window actions and pointer checks. The helper sends each command through a pending D-Bus request. After a gap of 20 seconds or more it reloads the script on demand to avoid an expired request. There is no background KWin polling. A communication timeout stops the run to avoid repeating an uncertain action. If needed, set `DESKTOP_KWIN_MODE=legacy` in `config.conf` to load a script per action. Both modes use the same application sequence, input settings and GPU benchmarks. A single monitor per GPU benchmark checks new log output once per second.
+
+Check `logs/record-desktop.log` for the input backend, KWin mode and final `Desktop input:` line. Compare `loads` (script loads) with `requests` (actions and pointer checks). Check `skips` and the number of moves and scrolls alongside completed cycles. The value `helper_cpu_s` covers only the input helper's CPU time. KWin, GPU monitoring and applications are excluded.
+
+Outside the perf recording, hC-autofdo saves available startup context (uptime, memory, swap, zram and filesystem) in `analysis/desktop-before.json` and extracts completion statistics into `analysis/desktop-after.json`. Both are also appended to `metadata.txt`. Review mount options in the raw files before sharing. Comparison reports include selected context fields when available.
 
 Per-application pointer targets can be overridden in `config.conf` (or via environment for standalone runs). Values are X:Y percentages of window geometry, each from 10 to 90. The original v0.7 mouse movement amplitudes are restored; the pointer is repositioned and verified before scrolling. Targets are geometric estimates, not UI element detection.
 
@@ -518,7 +526,7 @@ Example Arch Linux package names:
 sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
 ```
 
-`python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.0 whenever KWin and application automation are enabled.
+`python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.1.1 whenever KWin and application automation are enabled.
 
 Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
 
@@ -560,7 +568,7 @@ Package names are examples and have not been verified against live repositories.
 
 ## Configuration
 
-When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v1.0. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
+When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v1.1.1. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
 
 Configuration files are trusted Bash code and are loaded in this order:
 
@@ -585,6 +593,7 @@ Important settings:
 | `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
 | `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (both default to 1800). |
+| `DESKTOP_KWIN_MODE` | Reuse the KWin script (`persistent`, default) or load it per action (`legacy`). |
 | `DESKTOP_INPUT_BACKEND` | Choose `auto`, `socket` or `cli` for desktop mouse input. |
 | `SCROLL_TARGET_*` | Per-application pointer targets; see [Targeted desktop input](#targeted-desktop-input). |
 | `DESKTOP_ENABLE_*` | Optional desktop workload components. |

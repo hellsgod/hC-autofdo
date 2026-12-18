@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 hellsgod
 set -Eeuo pipefail
+VERSION=1.1.1
+DESKTOP_KWIN_MODE=${DESKTOP_KWIN_MODE:-persistent}
+case $DESKTOP_KWIN_MODE in persistent|legacy) ;; *) echo "Expected persistent or legacy" >&2; exit 2;; esac
+DESKTOP_INPUT_BACKEND=${DESKTOP_INPUT_BACKEND:-auto}
+case $DESKTOP_INPUT_BACKEND in auto|socket|cli) ;; *) echo "Expected auto, socket or cli" >&2; exit 2;; esac
 
 # Configuration (override via environment variables)
 DURATION=${DURATION:-1800}
@@ -10,6 +15,12 @@ COMPRESSION_THREADS=${COMPRESSION_THREADS:-4}
 WORKDIR=${WORKDIR:-$HOME/.local/share/hc-desktop-workload}
 ENABLE_INPUT=${ENABLE_INPUT:-true}
 ENABLE_SCROLL=${ENABLE_SCROLL:-true}
+SCROLL_TARGET_BRAVE=${SCROLL_TARGET_BRAVE:-55:60}
+SCROLL_TARGET_DOLPHIN=${SCROLL_TARGET_DOLPHIN:-65:60}
+SCROLL_TARGET_KATE=${SCROLL_TARGET_KATE:-60:55}
+SCROLL_TARGET_WRITER=${SCROLL_TARGET_WRITER:-50:55}
+SCROLL_TARGET_DRAW=${SCROLL_TARGET_DRAW:-45:55}
+SCROLL_TARGET_SMARTGIT=${SCROLL_TARGET_SMARTGIT:-50:30}
 ENABLE_KWIN=${ENABLE_KWIN:-true}
 ENABLE_APPLICATIONS=${ENABLE_APPLICATIONS:-true}
 SEED=${SEED:-42}
@@ -140,13 +151,18 @@ PERSISTENT_PIDS=()
 HTTP_URL=
 SCRATCH=''
 KWIN_NAME="hc-workload-$$"
-QDBUS=""
+HELPER_PID=
 TOKEN="hc-workload-$$"
 now_ms() { date +%s%3N; }
-kwin_unload() { [[ -z $QDBUS ]] || "$QDBUS" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$KWIN_NAME" >/dev/null 2>&1 || :; }
 cleanup() {
     local p
-    kwin_unload
+    if [[ -n $HELPER_PID ]]; then
+        kill -TERM "$HELPER_PID" 2>/dev/null || :
+        wait "$HELPER_PID" 2>/dev/null || :
+        if command -v qdbus6 >/dev/null; then
+            qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$KWIN_NAME" >/dev/null 2>&1 || :
+        fi
+    fi
     for p in "${PIDS[@]}" "${PERSISTENT_PIDS[@]}"; do kill -TERM -- "-$p" 2>/dev/null || :; done
     sleep 1
     for p in "${PIDS[@]}" "${PERSISTENT_PIDS[@]}"; do kill -KILL -- "-$p" 2>/dev/null || :; done
@@ -168,59 +184,428 @@ launch_brave() {
     PIDS+=("$!")
     log "Started $1 (session PID $!)"
 }
-# Match only windows whose caption contains our unique test-document/directory token.
-# KWin scripts run inside the compositor; no global keyboard shortcuts are needed.
-kwin_action() {
-    [[ $ENABLE_KWIN == true && $ENABLE_APPLICATIONS == true ]] || return 0
-    local action=$1 kind=$2 id
-    kwin_unload
-    cat > "$SCRATCH/kwin.js" <<JS
-var token = "$TOKEN-$kind";
-if ("$kind" === "smartgit") token = "hc-workload-smartgit";
+# Run the embedded helper for this workload only. stdin/stdout form a private
+# request/reply pipe. Source on fd 3 keeps stdin free for requests.
+helper_reply() {
+    local reply
+    if ! IFS= read -r -t 60 -u "$HELPER_OUT" reply; then
+        die 'Desktop helper stopped or timed out.'
+    fi
+    log "$reply"
+}
+helper_start() {
+    local mode=$DESKTOP_INPUT_BACKEND
+    [[ $ENABLE_INPUT == true ]] || mode=off
+    coproc HC_DESKTOP {
+        export ENABLE_PERSISTENT
+        exec python3 -u /dev/fd/3 "$SCRATCH" "$KWIN_NAME" "$mode" "$DESKTOP_KWIN_MODE" 9>&- 3<<'PYTHON'
+"""One blocking command pipe, one session bus connection per workload."""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+KINDS = ('brave', 'dolphin', 'kate', 'writer', 'draw', 'smartgit')
+ACTIONS = ('maximize', 'restore', 'move', 'resize', 'close')
+EVENT = struct.Struct('@llHHi')
+
+
+def packets(dx, dy, wheel):
+    # Linux input_event, as sent by ydotool mousemove on x86-64.
+    x, y = (6, 8) if wheel else (0, 1)
+    return (EVENT.pack(0, 0, 2, x, dx), EVENT.pack(0, 0, 2, y, dy),
+            EVENT.pack(0, 0, 0, 0, 0))
+
+
+def cli_move(dx, dy, wheel, env=None):
+    command = ['ydotool', 'mousemove']
+    if wheel:
+        command.append('--wheel')
+    subprocess.run(command + ['-x', str(dx), '-y', str(dy)], check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=5, env=env)
+
+
+def connect_input(mode):
+    if mode == 'cli':
+        return None
+    path = os.getenv('YDOTOOL_SOCKET') or os.path.join(
+        os.getenv('XDG_RUNTIME_DIR') or '/tmp', '.ydotool_socket')
+    try:
+        # Check both encodings using zero deltas on a private socket.
+        with tempfile.TemporaryDirectory(prefix='hc-input-', dir='/tmp') as tmp:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+                probe.bind(tmp + '/probe')
+                probe.settimeout(0.25)
+                for wheel in (False, True):
+                    cli_move(0, 0, wheel, dict(os.environ, YDOTOOL_SOCKET=tmp+'/probe'))
+                    for packet in packets(0, 0, wheel):
+                        if probe.recv(128) != packet:
+                            raise ValueError('unexpected ydotool event format')
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            client.settimeout(1)
+            client.connect(path)
+        except OSError:
+            client.close()
+            raise
+        return client
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        if mode == 'socket':
+            raise
+        print('WARNING: using ydotool CLI:', exc, file=sys.stderr)
+        return None
+
+
+# Both backends execute the same window and pointer operations.
+HANDLERS = r"""
+function handle(q) {
+    if (q.op === 'position') return position(q);
+
+var token = q.token;
 var wins = workspace.windowList().filter(w => w.caption.indexOf(token) !== -1);
+if (q.op === 'ready') {
+    return wins.some(w => w.normalWindow && !w.minimized && !w.deleted && !w.hidden &&
+                          w.frameGeometry.width > 100 && w.frameGeometry.height > 100);
+}
 for (var w of wins) {
-    if ("$action" === "close") { w.closeWindow(); continue; }
+    if (q.op === "close") { w.closeWindow(); continue; }
     workspace.activeWindow = w;
-    if ("$action" === "move") {
+    if (q.op === "move") {
         var a = workspace.clientArea(KWin.MaximizeArea, w);
         w.setMaximize(false, false);
         w.frameGeometry = {x: a.x + Math.round(a.width * 0.12), y: a.y + Math.round(a.height * 0.12), width: Math.round(a.width * 0.65), height: Math.round(a.height * 0.65)};
     }
-    if ("$action" === "resize") {
+    if (q.op === "resize") {
         var a = workspace.clientArea(KWin.MaximizeArea, w);
         w.frameGeometry = {x: a.x + Math.round(a.width * 0.22), y: a.y + Math.round(a.height * 0.18), width: Math.round(a.width * 0.55), height: Math.round(a.height * 0.55)};
     }
-    if ("$action" === "maximize") w.setMaximize(true, true);
-    if ("$action" === "restore") w.setMaximize(false, false);
+    if (q.op === "maximize") w.setMaximize(true, true);
+    if (q.op === "restore") w.setMaximize(false, false);
 }
-JS
-    id=$("$QDBUS" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$SCRATCH/kwin.js" "$KWIN_NAME")
-    [[ $id =~ ^[0-9]+$ ]] || die "KWin loadScript failed: $id"
-    "$QDBUS" org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null
-    sleep .4
-    kwin_unload
-    log "KWin requested: $action $kind"
+    return 'done';
+}
+function position(q) {
+
+var token = q.token;
+var wins = workspace.windowList().filter(w => !w.minimized && w.caption.indexOf(token) !== -1 && w.normalWindow);
+var w = wins.indexOf(workspace.activeWindow) >= 0 ? workspace.activeWindow : wins[0];
+var r = null;
+if (w) {
+    if (q.activate) workspace.activeWindow = w;
+    var g = w.frameGeometry, p = workspace.cursorPos;
+    var x = Math.round(g.x + g.width * q.x), y = Math.round(g.y + g.height * q.y);
+    var stack = typeof workspace.stackingOrder === "function" ? workspace.stackingOrder() : workspace.stackingOrder;
+    if (stack && p && g.width > 100 && g.height > 100) {
+        var top = null;
+        for (var v of stack) {
+            if (v.minimized || v.deleted === true || v.hidden === true || v.isOnCurrentDesktop === false || v.isOnCurrentActivity === false) continue;
+            if (!v.onAllDesktops && v.desktops && v.desktops.length && v.desktops.indexOf(workspace.currentDesktop) === -1) continue;
+            if (v.activities && v.activities.length && v.activities.indexOf(workspace.currentActivity) === -1) continue;
+            var f = v.frameGeometry;
+            if (p.x >= f.x && p.x < f.x+f.width && p.y >= f.y && p.y < f.y+f.height) top = v;
+        }
+        r = {dx:x-p.x, dy:y-p.y, safe:workspace.activeWindow === w && top === w && Math.abs(x-p.x) < Math.min(30,g.width*0.08) && Math.abs(y-p.y) < Math.min(30,g.height*0.08)};
+    }
+}
+    return r;
+}
+"""
+CHANNEL = r"""
+function next(seq, state) {
+    callDBus(SERVICE, '/Pointer', 'org.hc.Workload.Pointer', 'Next',
+             JSON.stringify([seq, state]), function(message) {
+        if (!message) return;
+        var q = JSON.parse(message);
+        var result;
+        try { result = handle(q); } catch (e) { result = 'error'; }
+        next(q.seq, result);
+    });
+}
+next(INITIAL, 'ready');
+"""
+LEGACY_RESULT = r"""
+callDBus(SERVICE, '/Pointer', 'org.hc.Workload.Pointer', 'Result', JSON.stringify([q.seq,r]));
+"""
+
+
+class Desktop:
+    def __init__(self, scratch, name, mode, kwin_mode):
+        from gi.repository import Gio, GLib
+        self.GLib = GLib
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.loop = GLib.MainLoop()
+        self.path = Path(scratch) / 'kwin.js'
+        self.name = name
+        self.mode = kwin_mode
+        self.loaded = False
+        self.waiter = self.saved_script = None
+        self.requests = self.loads = 0
+        self.sequence = 0
+        self.pending = None
+        self.service = self.bus.get_unique_name()
+        self.owner = self.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                               'org.freedesktop.DBus', 'GetNameOwner', 's', 'org.kde.KWin')[0]
+        xml = """<node><interface name="org.hc.Workload.Pointer">
+            <method name="Next"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+            <method name="Result"><arg type="s" direction="in"/></method>
+            </interface></node>"""
+        interface = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
+        self.bus.register_object('/Pointer', interface, self.receive, None, None)
+        self.client = connect_input(mode) if mode != 'off' else None
+        self.backend = 'socket' if self.client else ('off' if mode == 'off' else 'cli')
+        self.moves = self.scrolls = self.corrections = self.skips = 0
+
+    def call(self, dest, path, interface, method, signature='', *args):
+        params = self.GLib.Variant('(' + signature + ')', args)
+        return self.bus.call_sync(dest, path, interface, method, params,
+                                  None, 0, 5000, None).unpack()
+
+    def receive(self, bus, sender, path, interface, method, params, invocation):
+        streaming = method == 'Next'
+        if not streaming:
+            invocation.return_value(None)
+        if (sender == self.owner and self.pending is not None and
+                streaming == (self.mode == 'persistent') and self.waiter is None):
+            try:
+                seq, result = json.loads(params.unpack()[0])
+            except (TypeError, ValueError):
+                seq = None
+            if seq == self.pending:
+                if streaming:
+                    self.waiter = invocation
+                    self.since = time.monotonic()
+                self.pending, self.result = None, result
+                self.loop.quit()
+                return
+        if streaming:
+            invocation.return_value(self.GLib.Variant('(s)', ('',)))
+
+    def scripting(self, method, signature, *args):
+        return self.call(self.owner, '/Scripting', 'org.kde.kwin.Scripting',
+                         method, signature, *args)
+
+    def wait_result(self):
+        timer = self.GLib.timeout_source_new(2000)
+        timer.set_callback(lambda *_: (self.loop.quit(), False)[1])
+        timer.attach(None)
+        try:
+            if self.pending is not None:
+                self.loop.run()
+            if self.pending is not None:
+                if self.mode == 'legacy':
+                    return None
+                raise RuntimeError('KWin response timeout. Try DESKTOP_KWIN_MODE=legacy')
+            if self.result == 'error':
+                raise RuntimeError('KWin action failed')
+            return self.result
+        finally:
+            self.pending = None
+            timer.destroy()
+
+    def reply(self, message):
+        waiter, self.waiter = self.waiter, None
+        waiter.return_value(self.GLib.Variant('(s)', (message,)))
+
+    def unload(self):
+        if self.loaded:
+            try:
+                if self.waiter is not None:
+                    self.reply('')
+            finally:
+                self.loaded = False
+                self.scripting('unloadScript', 's', self.name)
+
+    def load(self, script):
+        if script != self.saved_script:
+            self.path.write_text(script)
+            self.saved_script = script
+        sid = self.scripting('loadScript', 'ss', str(self.path), self.name)[0]
+        if sid < 0:
+            raise RuntimeError('KWin rejected script')
+        self.loaded = True
+        self.loads += 1
+        self.call(self.owner, '/Scripting/Script'+str(sid), 'org.kde.kwin.Script', 'run')
+
+    def start(self):
+        if self.mode == 'persistent':
+            self.sequence += 1
+            self.pending = self.sequence
+            self.load(HANDLERS + CHANNEL.replace('SERVICE', json.dumps(self.service))
+                      .replace('INITIAL', str(self.sequence)))
+            if self.wait_result() != 'ready':
+                raise RuntimeError('KWin handshake failed')
+
+    def request(self, kind, op, **params):
+        # Renew on demand after long gaps. Avoid both idle polling and sending
+        # an action to a D-Bus call that may have expired during a slow phase.
+        if self.mode == 'persistent' and time.monotonic() - self.since >= 20:
+            self.unload()
+            self.start()
+        self.sequence += 1
+        self.requests += 1
+        command = json.dumps(dict(seq=self.sequence, token=self.token(kind), op=op, **params))
+        if self.mode == 'persistent':
+            self.pending = self.sequence
+            self.reply(command)
+            return self.wait_result()
+        script = HANDLERS + '\nvar q = ' + command + '; var r = handle(q);\n'
+        if op in ('position', 'ready'):
+            self.pending = self.sequence
+            script += LEGACY_RESULT.replace('SERVICE', json.dumps(self.service))
+        try:
+            self.load(script)
+            if op in ('position', 'ready'):
+                return self.wait_result()
+            time.sleep(0.4)
+        finally:
+            self.unload()
+
+    def token(self, kind):
+        return 'hc-workload-smartgit' if kind == 'smartgit' else self.name + '-' + kind
+
+    def wait_for_brave(self):
+        # Read-only probes. Never repeat the maximize action or inject input here.
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            ready = self.request('brave', 'ready')
+            if ready is True:
+                return
+            if ready is None:  # Legacy callback timed out.
+                break
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        print('WARNING: Brave startup window not confirmed, continuing with normal target checks',
+              file=sys.stderr)
+
+    def action(self, action, kind):
+        # The persistent browser is launched immediately before the first action.
+        if (self.requests == 0 and action == 'maximize' and kind == 'brave'
+                and os.environ.get('ENABLE_PERSISTENT') == 'true'):
+            self.wait_for_brave()
+        result = self.request(kind, action)
+        if self.mode == 'persistent':
+            if result != 'done':
+                raise RuntimeError('KWin action was not acknowledged')
+            time.sleep(0.4)
+
+    def query(self, kind, tx, ty, activate):
+        return self.request(kind, 'position', x=tx/100, y=ty/100, activate=activate)
+
+    def move(self, dx, dy, wheel=False):
+        if self.client is None:
+            cli_move(dx, dy, wheel)
+        else:
+            for event in packets(dx, dy, wheel):
+                self.client.send(event)
+
+    def position(self, kind, target):
+        tx, ty = map(int, target.split(':'))
+        if not (10 <= tx <= 90 and 10 <= ty <= 90):
+            raise ValueError('invalid target')
+        for attempt in range(8):
+            r = self.query(kind, tx, ty, attempt == 0)
+            if r is None:
+                return False
+            if r['safe']:
+                return True
+            dx, dy = (max(-500, min(500, round(r[k]*0.65))) for k in ('dx','dy'))
+            if not dx and not dy:
+                return False
+            self.move(dx, dy)
+            self.corrections += 1
+            time.sleep(0.12)
+        return False
+
+    def interact(self, kind, target, scroll):
+        if not self.position(kind, target):
+            self.skips += 1
+            return 'WARNING: Desktop interaction skipped: cannot target ' + kind
+        for dx, dy in ((24,12), (-12,18), (-24,-12), (12,-18)):
+            for _ in range(10):
+                self.move(dx, dy)
+                self.moves += 1
+                time.sleep(0.08)
+        if scroll:
+            if not self.position(kind, target):
+                self.skips += 1
+                return 'WARNING: Scroll skipped: cannot verify ' + kind
+            for _ in range(20):
+                self.move(0, -1, True)
+                self.scrolls += 1
+                time.sleep(0.1)
+        return 'Desktop interaction: ' + kind + (' (movement + scrolling)' if scroll else ' (movement)')
+
+    def stats(self):
+        return (f'Desktop input: backend={self.backend} moves={self.moves} '
+                f'scrolls={self.scrolls} corrections={self.corrections} skips={self.skips} '
+                f'kwin={self.mode} loads={self.loads} requests={self.requests} '
+                f'helper_cpu_s={time.process_time():.6f}')
+
+
+def main():
+    desktop = Desktop(*sys.argv[1:])
+    try:
+        desktop.start()
+        serve(desktop)
+    finally:
+        desktop.unload()
+    print(desktop.stats())
+
+
+def serve(desktop):
+    print('Desktop input backend: ' + desktop.backend)
+    for line in sys.stdin:
+        fields = line.split()
+        if fields == ['stop']:
+            return
+        action, kind = fields[:2]
+        if kind not in KINDS:
+            raise ValueError('unknown window target')
+        if action in ACTIONS:
+            desktop.action(action, kind)
+            print('KWin requested:', action, kind)
+        elif action == 'input' and desktop.backend != 'off':
+            print(desktop.interact(kind, fields[2], fields[3] == 'true'))
+        else:
+            raise ValueError('unknown desktop request')
+
+
+if __name__ == '__main__':
+    main()
+
+PYTHON
+    }
+    HELPER_PID=$HC_DESKTOP_PID
+    HELPER_IN=${HC_DESKTOP[1]}
+    HELPER_OUT=${HC_DESKTOP[0]}
+    helper_reply
+    log "Desktop KWin mode: $DESKTOP_KWIN_MODE"
+}
+helper_stop() {
+    [[ -n $HELPER_PID ]] || return 0
+    printf 'stop\n' >&"$HELPER_IN"
+    helper_reply
+    wait "$HELPER_PID"
+    HELPER_PID=
+}
+kwin_action() {
+    [[ $ENABLE_KWIN == true && $ENABLE_APPLICATIONS == true ]] || return 0
+    printf '%s %s\n' "$1" "$2" >&"$HELPER_IN"
+    helper_reply
 }
 input_activity() {
     [[ $ENABLE_INPUT == true ]] || return 0
-    # Smooth relative motion; no clicks or keyboard shortcuts into unknown windows.
-    local i dx dy
-    log 'Desktop interaction: mouse movement'
-    for ((i=0; i<40; i++)); do
-        if (( i < 10 )); then dx=24; dy=12
-        elif (( i < 20 )); then dx=-12; dy=18
-        elif (( i < 30 )); then dx=-24; dy=-12
-        else dx=12; dy=-18; fi
-        ydotool mousemove -x "$dx" -y "$dy"
-        sleep .08
-    done
-    if [[ $ENABLE_SCROLL == true ]]; then
-        log 'Desktop interaction: scrolling (window under pointer)'
-        for ((i=0; i<20; i++)); do
-            ydotool mousemove --wheel -x 0 -y -1
-            sleep .1
-        done
+    local kind=$1 key="SCROLL_TARGET_${1^^}"
+    if [[ $ENABLE_KWIN != true || $ENABLE_APPLICATIONS != true || -z $kind ]]; then
+        log 'Desktop interaction skipped: no managed target'; return 0
     fi
+    [[ ${!key} =~ ^([1-8][0-9]|90):([1-8][0-9]|90)$ ]] || die "Invalid $key"
+    printf 'input %s %s %s\n' "$kind" "${!key}" "$ENABLE_SCROLL" >&"$HELPER_IN"
+    helper_reply
 }
 prepare_media() {
     check_owned; need ffmpeg
@@ -278,36 +663,75 @@ gpu_phase() {
     esac
     logf="$SCRATCH/$kind-$cycle.log"
     log "Graphics: $kind ($seconds s maximum, $GPU_RESOLUTION, FIFO)"
-    # Keep the wrapper and benchmark in the tracked session; retain normal graphics configuration.
-    setsid bash -c '
-        limit=$1; logfile=$2; shift 2
-        stdbuf -oL -eL "$@" >"$logfile" 2>&1 & child=$!
-        trap "kill -TERM $child 2>/dev/null || :; exit 0" TERM INT
-        start=$SECONDS
-        while kill -0 "$child" 2>/dev/null && (( SECONDS-start < limit )); do
-            if grep -Ei "(GL_RENDERER|Device Name|DeviceName|device_name|device:).*(llvmpipe|lavapipe|softpipe|swiftshader|software rasterizer)" "$logfile" >/dev/null 2>&1; then
-                echo "WARNING: software renderer detected; stopping $*"; break
-            fi
-            sleep 1
-        done
-        if kill -0 "$child" 2>/dev/null; then kill -TERM "$child" 2>/dev/null || :; sleep 1; kill -KILL "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :
-        else wait "$child" || echo "WARNING: graphics benchmark exited with status $?"; fi
-        grep -Ei "GL_RENDERER|Device Name|DeviceName|device_name|GPU|renderer|error|warning" "$logfile" | head -20 || :
-        if ! grep -Ei "GL_RENDERER|Device Name|DeviceName|device_name" "$logfile" >/dev/null; then echo "WARNING: GPU identity not confirmed; inspect graphics logs."; fi
-    ' _ "$seconds" "$logf" "$bin" "${args[@]}" 9>&- &
+    # Keep benchmark output going directly to the log. Inspect only new data
+    # at the previous one-second cadence, without spawning grep or sleep.
+    setsid python3 - "$seconds" "$logf" "$bin" "${args[@]}" 9>&- <<'GPU' &
+import re
+import signal
+import subprocess
+import sys
+import time
+
+limit, logfile, *args = sys.argv[1:]
+software = re.compile(r'(GL_RENDERER|Device Name|DeviceName|device_name|device:).*(llvmpipe|lavapipe|softpipe|swiftshader|software rasterizer)', re.I)
+identity = re.compile(r'GL_RENDERER|Device Name|DeviceName|device_name', re.I)
+summary = re.compile(r'GPU|renderer|error|warning', re.I)
+seen = False
+shown = 0
+stopping = False
+
+
+def stop(*_):
+    global stopping
+    stopping = True
+
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+with open(logfile, 'wb') as out, open(logfile, errors='replace') as log:
+    child = subprocess.Popen(['stdbuf', '-oL', '-eL', *args], stdin=subprocess.DEVNULL,
+                             stdout=out, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + int(limit)
+    pending = ''
+    try:
+        while not stopping:
+            time.sleep(max(0, min(1, deadline - time.monotonic())))
+            text = pending + log.read()
+            pending = text.rpartition('\n')[2]
+            if software.search(text):
+                print('WARNING: software renderer detected; stopping', *args, flush=True)
+                break
+            if child.poll() is not None:
+                if child.returncode:
+                    print('WARNING: graphics benchmark exited with status', child.returncode)
+                break
+            if time.monotonic() >= deadline:
+                break
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            time.sleep(1)
+            if child.poll() is None:
+                child.kill()
+        child.wait()
+    log.seek(0)
+    for line in log:
+        match = identity.search(line)
+        seen = seen or bool(match)
+        if shown < 20 and (match or summary.search(line)):
+            print(line.rstrip())
+            shown += 1
+    if not seen:
+        print('WARNING: GPU identity not confirmed; inspect graphics logs.')
+GPU
     PIDS+=("$!")
 }
 run() {
     check_owned
     [[ -d $WORKDIR/data ]] || die 'Dataset missing.'
-    need tar zstd rg setsid dbus-run-session flock
+    need python3 tar zstd rg setsid dbus-run-session flock
     if [[ $ENABLE_APPLICATIONS == true ]]; then need dolphin kate konsole; [[ -n ${WAYLAND_DISPLAY:-} ]] || die 'Run in Plasma Wayland session.'; fi
-    if [[ $ENABLE_INPUT == true ]]; then need ydotool; fi
-    if [[ $ENABLE_KWIN == true && $ENABLE_APPLICATIONS == true ]]; then
-        QDBUS=$(command -v qdbus6 || command -v qdbus || true)
-        [[ -n $QDBUS ]] || die 'Missing qdbus6 (qt6-tools).'
-        "$QDBUS" org.kde.KWin /Scripting >/dev/null || die 'KWin scripting interface unavailable.'
-    fi
+    if [[ $ENABLE_KWIN == true && $ENABLE_APPLICATIONS == true && $ENABLE_INPUT == true ]]; then need ydotool; fi
     exec 9>"$WORKDIR/.lock"; flock -n 9 || die 'Workload already running.'
     SCRATCH=$(mktemp -d "$WORKDIR/run.XXXXXXXX")
     trap cleanup EXIT
@@ -315,9 +739,15 @@ run() {
     trap 'exit 143' TERM
     mkdir -p "$SCRATCH"/{config,share,cache,state}
     mkdir "$SCRATCH/$TOKEN-dolphin"
-    for f in "$WORKDIR/data"/dir-*/*; do
-        ln -s "$f" "$SCRATCH/$TOKEN-dolphin/$(basename "$(dirname "$f")")-$(basename "$f")"
-    done
+    python3 - "$WORKDIR/data" "$SCRATCH/$TOKEN-dolphin" <<'LINKS'
+from pathlib import Path
+import sys
+data, dest = map(Path, sys.argv[1:])
+for src in sorted(data.glob('dir-*/*')):
+    if not src.name.startswith('.'):
+        (dest / (src.parent.name + '-' + src.name)).symlink_to(src)
+LINKS
+    if [[ $ENABLE_KWIN == true && $ENABLE_APPLICATIONS == true ]]; then helper_start; fi
     cp "$WORKDIR/data/document.txt" "$SCRATCH/$TOKEN-kate.txt"
     if [[ $ENABLE_APPLICATIONS == true && $ENABLE_HEAVY_APPLICATIONS == true ]]; then
         [[ -d $WORKDIR/heavy ]] || die 'Run prepare-heavy first.'
@@ -343,7 +773,7 @@ run() {
     fi
     local start=$SECONDS cycle=0 job phase p threads level kind heavy='' 
     RANDOM=$SEED
-    log 'Starting desktop workload v0.6. Do not use mouse while running.'
+    log "Starting desktop workload v$VERSION. Do not use mouse while running."
     while (( SECONDS-start < DURATION )); do
         cycle=$((cycle+1)); log "Cycle $cycle"
         # Six-cycle rotation: no simultaneous media and graphics workloads.
@@ -353,7 +783,7 @@ run() {
             3) gpu_phase vulkan ;;
             5) gpu_phase opengl ;;
         esac
-        if [[ $ENABLE_PERSISTENT == true && $ENABLE_BRAVE == true && $ENABLE_APPLICATIONS == true && $ENABLE_HEAVY_APPLICATIONS == true ]]; then kwin_action maximize brave; input_activity; kwin_action restore brave; fi
+        if [[ $ENABLE_PERSISTENT == true && $ENABLE_BRAVE == true && $ENABLE_APPLICATIONS == true && $ENABLE_HEAVY_APPLICATIONS == true ]]; then kwin_action maximize brave; input_activity brave; kwin_action restore brave; fi
         if [[ $ENABLE_APPLICATIONS == true ]]; then
             launch dolphin --new-window "$SCRATCH/$TOKEN-dolphin"; sleep 2
             launch kate -n "$SCRATCH/$TOKEN-kate.txt"; sleep 2
@@ -362,16 +792,16 @@ run() {
         heavy=''
         if (( ${#HEAVY_APPS[@]} > 0 )); then
             heavy=${HEAVY_APPS[$(( (cycle-1)%${#HEAVY_APPS[@]} ))]}
-            if (( cycle%2 == 1 )); then heavy_launch "$heavy"; sleep "$HEAVY_APP_SECONDS"; kwin_action maximize "$heavy"; input_activity; kwin_action restore "$heavy"; fi
+            if (( cycle%2 == 1 )); then heavy_launch "$heavy"; sleep "$HEAVY_APP_SECONDS"; kwin_action maximize "$heavy"; input_activity "$heavy"; kwin_action restore "$heavy"; fi
         fi
         kwin_action move dolphin
         kwin_action resize dolphin
         kwin_action maximize kate
-        input_activity
+        input_activity kate
         kwin_action restore kate
         kwin_action move kate
         kwin_action maximize dolphin
-        input_activity
+        input_activity dolphin
         kwin_action restore dolphin
         log "Copying, renaming and searching files"
         phase=$(now_ms)
@@ -388,7 +818,7 @@ run() {
         setsid bash -o pipefail -c 'tar -C "$1" -cf - data | zstd -q -"$4" -T"$2" -o "$3"' _ "$WORKDIR" "$threads" "$SCRATCH/archive.tar.zst" "$level" &
         job=$!; PIDS+=("$job")
         if [[ -n $heavy ]] && (( cycle%2 == 0 )); then heavy_launch "$heavy"; sleep "$HEAVY_APP_SECONDS"; kwin_action maximize "$heavy"; fi
-        input_activity; sleep 2
+        input_activity "${heavy:-kate}"; sleep 2
         if [[ $ENABLE_APPLICATIONS == true ]]; then launch kate -n "$SCRATCH/index.txt"; fi
         wait "$job"
         log "Archive created: $(du -h -- "$SCRATCH/archive.tar.zst" | cut -f1), elapsed $(( $(now_ms)-phase )) ms (including interaction)"
@@ -426,6 +856,7 @@ run() {
     if [[ $ENABLE_MEDIA == true ]]; then
         grep -hEi 'Using hardware decoding|software decoding|hwdec' "$SCRATCH"/mpv-*.log 2>/dev/null | tail -30 || :
     fi
+    helper_stop
     log "Finished after $((SECONDS-start)) seconds ($cycle cycles)."
 }
 prepare_all() {

@@ -1,7 +1,7 @@
 import pathlib, shutil, subprocess, unittest
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
-SCRIPT = (BASE/'workloads/desktop-workload-v1.0.sh').read_text()
+SCRIPT = (BASE/'workloads/desktop-workload-v1.1.1.sh').read_text()
 
 class DesktopInputTests(unittest.TestCase):
     def test_embedded_python(self):
@@ -10,12 +10,13 @@ class DesktopInputTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'node required for mock KWin JS test')
     def test_kwin_target(self):
-        js = SCRIPT.rsplit('script = r"""',1)[1].split('""".replace',1)[0]
-        js = js.replace('SEQUENCE','1').replace('TOKEN','"hc-test-kate"').replace('ACTIVATE','true').replace('SERVICE','"mock"').replace('TARGET_X','0.65').replace('TARGET_Y','0.60')
+        js = helper['HANDLERS'] + """
+const result = handle({token:'hc-test-kate',op:'position',activate:true,x:0.65,y:0.60});
+"""
         setup = '''var w={caption:'hc-test-kate',normalWindow:true,frameGeometry:{x:100,y:50,width:800,height:600}};
 const video={caption:'mpv',normalWindow:true,frameGeometry:{x:0,y:0,width:1000,height:800}};
 const workspace={windowList:()=>[w,video],activeWindow:video,cursorPos:{x:620,y:410},stackingOrder:[video,w]};
-let result; function callDBus(a,b,c,d,payload){result=JSON.parse(payload)[1];}
+
 '''
         for change, expected in [('', 'true'), ('workspace.stackingOrder=[w,video];','false'), ('workspace.cursorPos={x:0,y:0};','false'), ('workspace.windowList=()=>[video];','null'), ('workspace.stackingOrder=undefined;','null')]:
             with self.subTest(change=change):
@@ -113,7 +114,10 @@ class HelperTests(unittest.TestCase):
         self.client = None
         self.backend = 'cli'
         self.moves = self.scrolls = self.corrections = self.skips = 0
-        self.run_script = lambda *a, **k: {'safe':True}
+        self.loaded = False
+        self.requests = self.loads = 0
+        self.mode = 'legacy'
+        self.request = lambda kind, op, **k: True if op == 'ready' else {'safe':True}
         self.move = lambda *a: None
         time.sleep = lambda x: None
 
@@ -143,7 +147,7 @@ helper_stop
         if subprocess.call([sys.executable,'-c','from gi.repository import Gio,GLib'],stderr=subprocess.DEVNULL):
             self.skipTest('python-gobject unavailable')
         subprocess.run(['dbus-run-session','--',sys.executable,str(BASE/'tests/mock_desktop_bus.py'),
-                        str(BASE/'workloads/desktop-workload-v1.0.sh')],check=True,timeout=25)
+                        str(BASE/'workloads/desktop-workload-v1.1.1.sh')],check=True,timeout=25)
 
     def test_glib_callbacks(self):
         try:
@@ -167,6 +171,123 @@ helper_stop
             return GLib.Variant('()',())
         bus.call_sync.side_effect = call
         with tempfile.TemporaryDirectory() as tmp, patch.object(Gio,'bus_get_sync',return_value=bus):
-            worker=Desktop(tmp,'hc-workload-123','off')
+            worker=Desktop(tmp,'hc-workload-123','off','legacy')
             self.assertEqual(worker.query('brave',55,60,True),{'safe':False})
             self.assertEqual(bus.call_sync.call_args.args[3],'unloadScript')
+
+    def test_persistent_protocol(self):
+        from json import loads, dumps
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            self.skipTest('Requires python-gobject')
+        bus = Mock()
+        bus.get_unique_name.return_value = ':1.22'
+        received = []
+        def deliver(seq,state):
+            invocation = Mock()
+            def respond(value):
+                message = value.unpack()[0]
+                if not message:
+                    return
+                q = loads(message)
+                received.append(q)
+                deliver(q['seq'], None if q['op']=='position' else True if q['op']=='ready' else 'done')
+            invocation.return_value.side_effect = respond
+            GLib.idle_add(bus.register_object.call_args.args[2],bus,':1.15','/Pointer',
+                          'org.hc.Workload.Pointer','Next',GLib.Variant('(s)',(dumps([seq,state]),)),invocation)
+        def call(dest,path,interface,method,params,*args):
+            if method == 'GetNameOwner':
+                return GLib.Variant('(s)',(':1.15',))
+            if method == 'loadScript':
+                return GLib.Variant('(i)',(42,))
+            if method == 'run':
+                deliver(worker.sequence,'ready')
+            return GLib.Variant('()',())
+        bus.call_sync.side_effect = call
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Gio,'bus_get_sync',return_value=bus):
+            worker = Desktop(tmp,'hc-workload-123','off','persistent')
+            worker.start()
+            with patch.dict(os.environ, ENABLE_PERSISTENT='true'):
+                worker.action('maximize','brave')
+            self.assertIsNone(worker.query('smartgit',50,30,True))
+            self.assertEqual(worker.loads,1)
+            self.assertEqual(received[2]['token'],'hc-workload-smartgit')
+            self.assertEqual(received[2]['y'],0.3)
+            worker.since -= 21
+            worker.action('restore','brave')
+            worker.unload()
+            self.assertEqual((worker.loads,worker.requests),(2,4))
+            self.assertEqual([q['op'] for q in received],['ready','maximize','position','restore'])
+            self.assertEqual(sum(c.args[3]=='unloadScript' for c in bus.call_sync.call_args_list),2)
+
+    @unittest.skipUnless(shutil.which('node'),'requires node')
+    def test_channel(self):
+        js = helper['HANDLERS']+helper['CHANNEL'].replace('INITIAL','1').replace('SERVICE','"mock"')
+        setup = """
+const calls=[], w={caption:'hc-workload-smartgit',normalWindow:true,
+frameGeometry:{x:0,y:0,width:800,height:600},setMaximize(a,b){calls.push([a,b])}};
+const workspace={windowList:()=>[w],activeWindow:w,cursorPos:{x:400,y:180},stackingOrder:[w]};
+function callDBus(s,p,i,m,data,callback){
+ let [seq,result]=JSON.parse(data);
+ calls.push(result);
+ let op=['','maximize','position','restore'][seq];
+ if(op) callback(JSON.stringify({op,token:w.caption,seq:seq+1,x:.5,y:.3,activate:true}));
+ else callback('');
+}
+"""
+        import json
+        calls=json.loads(subprocess.check_output(['node','-e',setup+js+'\nconsole.log(JSON.stringify(calls))']))
+        self.assertEqual(calls,['ready',[True,True],'done',{'safe':True,'dx':0,'dy':0},[False,False],'done'])
+
+    @unittest.skipUnless(shutil.which('node'), 'requires node')
+    def test_brave_window_readiness(self):
+        js = helper['HANDLERS'] + """
+const w={caption:'hc-test-brave - Brave',normalWindow:true,frameGeometry:{width:900,height:700}};
+const workspace={windowList:()=>[w]};
+function check(){return handle({token:'hc-test-brave',op:'ready'})}
+console.log(check());
+for(const [key,value] of Object.entries({caption:'Brave',minimized:true,hidden:true,
+    deleted:true,normalWindow:false,frameGeometry:{width:1,height:1}})){
+    const prev=w[key];w[key]=value;console.log(check());w[key]=prev;
+}
+if(workspace.activeWindow)throw Error('Readiness changed focus');
+"""
+        self.assertEqual(subprocess.check_output(['node','-e',js],text=True).split(),
+                         ['true']+['false']*6)
+
+    @patch.dict(os.environ, ENABLE_PERSISTENT='true')
+    def test_brave_first_action_only(self):
+        for mode in ('persistent','legacy'):
+            for delay in (0, 3):
+                self.d.mode=mode
+                self.d.requests=0
+                ops=[]
+                def request(kind,op):
+                    self.d.requests+=1
+                    ops.append(op)
+                    return len(ops)>delay if op=='ready' else 'done'
+                self.d.request=request
+                self.sleep.reset_mock()
+                for _ in range(2):
+                    self.d.action('maximize','brave')
+                self.assertEqual(ops,['ready']*(delay+1)+['maximize']*2)
+                self.assertEqual(sum(c.args==(0.1,) for c in self.sleep.call_args_list),delay)
+
+    def test_brave_timeout(self):
+        now=[0.]
+        self.sleep.side_effect=lambda t: now.__setitem__(0,now[0]+t)
+        self.d.request=Mock(return_value=False)
+        with patch('time.monotonic',side_effect=lambda:now[0]), patch('sys.stderr') as err:
+            self.d.wait_for_brave()
+        self.assertAlmostEqual(now[0],3)
+        self.assertEqual(self.d.request.call_count,30)
+        self.assertTrue(err.write.called)
+
+    @patch.dict(os.environ, ENABLE_PERSISTENT='false')
+    def test_brave_rotating(self):
+        self.d.mode='persistent'
+        self.d.requests=0
+        self.d.request=Mock(return_value='done')
+        self.d.action('maximize','brave')
+        self.d.request.assert_called_once_with('brave','maximize')

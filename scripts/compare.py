@@ -59,7 +59,16 @@ def context(run, label):
     if 'gaming' in active: keys += sorted(k for k in cfg if k.startswith('XONOTIC_') or k == 'GAMING_DURATION')
     result = {k: cfg.get(k) for k in keys}
     if 'desktop' in active:
-        log = run / 'logs' / 'record-desktop.log'
+        for phase in ('before', 'after'):
+            try:
+                data = json.loads((run/'analysis'/f'desktop-{phase}.json').read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                for field, value in data.items():
+                    if type(value) in (int, float) or field == 'filesystem' and isinstance(value,str):
+                        result['DESKTOP_'+phase.upper()+'_'+field] = value
+        log = run / 'logs' / 'record-desktop.log' 
         if log.is_file():
             with log.open(errors='replace') as source:
                 for line in source:

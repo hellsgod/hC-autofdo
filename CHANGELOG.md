@@ -1,3 +1,15 @@
+## v1.5.1 – Desktop workload v1.1.1
+
+- Wait up to three seconds for the persistent Brave workload window before the first maximize action. Both KWin modes use a read-only check, with no additional sleep when the window is ready.
+- Preserve existing focus and pointer safeguards, input cadence, application rotation and profile settings.
+
+## v1.5.0 – Desktop workload v1.1
+
+- Reuse one KWin script across actions with on-demand renewal after long gaps. Set `DESKTOP_KWIN_MODE=legacy` for per-action loading.
+- Monitor each GPU benchmark with a single controller that reads new log output incrementally.
+- Record KWin script loads, requests and input helper CPU time. Collect startup context and extract completion statistics outside perf.
+- Preserve the desktop cycle, application and input settings, sampling periods and profile weights. Existing run snapshots keep their original scripts.
+
 ## v1.4.0 – Desktop workload v1.0
 
 - Keep one embedded Python helper per workload for KWin window actions, pointer checks, movement and scrolling. Preserve existing application targets, motion, timing settings and focus checks.
