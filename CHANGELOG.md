@@ -1,3 +1,20 @@
+## v2.1.0 – CPU idle polling during recording
+
+- Temporarily disable POLL by default for new runs. Set `DISABLE_IDLE_POLLING=false` to leave idle states unchanged.
+- Verify the per-CPU setting before capture and restore changed entries after each workload, on errors and on handled interruptions.
+- Show the policy in Guided profiling and report observed settings in recording metadata, HTML and comparisons. Resume respects the saved policy. Older sessions preserve the system settings.
+- Keep workloads, sampling periods and merge weights unchanged.
+
+## v2.0.2 – Restore both Development Release profiles
+
+- Fix the missing Balanced merge on new Development Release runs from the CLI and TUI. Both profiles use the same recordings. Explicit single-profile merges still produce only the requested profile.
+
+## v2.0.1 – Build time estimates in Guided profiling
+
+- Rename Review session to Review and start profiling. Keep the separate confirmation and Cancel default.
+- Estimate kernel and LLVM durations independently using up to five recent matching builds. Mark missing durations as variable and retain configured times for other activities.
+- Save successful workload durations outside sampling and support earlier build logs. No background countdown or changes to sampling and merge weights.
+
 ## v2.0.0 – Guided profiling and analysis
 
 - Reopen saved comparisons under Compare profiles. Both menu paths share one searchable list. Profile A and B prompts explain the direction of changes.

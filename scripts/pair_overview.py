@@ -36,6 +36,8 @@ def overview(d):
     for title, key in [('Processor model','cpu'), ('Kernel version','kernel'),
                        ('Build ID','build_id'), ('Sampling event','PERF_EVENT')]:
         add(title, [c.get(key) for c in contexts])
+    if any('idle_polling' in c for c in contexts):
+        add('CPU idle polling at start', [c.get('idle_polling') for c in contexts])
     add('Workload selection', groups)
     targets = []
     for p, group in zip(profiles, groups):

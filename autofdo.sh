@@ -64,6 +64,7 @@ if [[ ${1:-} == multi-compare ]]; then
  exec python3 "$BASE/scripts/multi_compare.py" "$@"
 fi
 source "$BASE/scripts/workloads.sh"
+source "$BASE/scripts/idle_poll.sh"
 ALL_NAMES=(kernel llvm schbench desktop gaming)
 NAMES=()
 PRESET=default
@@ -156,8 +157,9 @@ passed(){
 check(){
  if [[ $guided == true ]]; then
   # Keep resolved values separate from human-readable diagnostics.
-  printf 'HC_PLAN\0'; printf '%s\0' "$DESKTOP_SCRIPT" "$DESKTOP_DURATION" "$GAMING_DURATION" "$SCHBENCH_ARGS" "$GENERATE_HTML_REPORT" "$GENERATE_SUBSYSTEM_STATS" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$RELEASE_BALANCED_WEIGHTS" "$VMLINUX"
+  printf 'HC_PLAN\0'; printf '%s\0' "$DESKTOP_SCRIPT" "$DESKTOP_DURATION" "$GAMING_DURATION" "$SCHBENCH_ARGS" "$GENERATE_HTML_REPORT" "$GENERATE_SUBSYSTEM_STATS" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$RELEASE_BALANCED_WEIGHTS" "$VMLINUX" "$KERNEL_VARIANT" "$KERNEL_ROOT" "$BUILD_ROOT" "$LLVM_DIR" "$TC_BUILD_DIR" "$DISABLE_IDLE_POLLING"
  fi
+ [[ $DISABLE_IDLE_POLLING == true || $DISABLE_IDLE_POLLING == false ]] || die "DISABLE_IDLE_POLLING must be true or false"
  for c in perf python3 readelf sudo sysctl; do command -v "$c" >/dev/null || die "Missing $c"; done
  python3 -c "import dbus" >/dev/null 2>&1 || die "Missing python-dbus (required for run inhibition)"
  passed "Recording tools and Python D-Bus bindings"
@@ -192,7 +194,7 @@ new_run(){
  mkdir "$RUN"/{perf,profiles,analysis,logs}
  # Store resolved values rather than re-evaluating the current preset later.
  local k
- for k in DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS; do
+ for k in DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS DISABLE_IDLE_POLLING; do
   printf '%s=%q\n' "$k" "${!k}"
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
@@ -205,7 +207,7 @@ new_run(){
  fi
  echo "Run: $RUN"
 }
-load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
+load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; DISABLE_IDLE_POLLING=false; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
 case $cmd in
  all) new_run;;
  record) n=${1:-}; [[ " ${ALL_NAMES[*]} " == *" $n "* && -n $n ]] || die 'Unknown workload'; if [[ $# == 2 ]]; then load_run "$2"; else new_run; fi; active "$n" || die "Workload disabled: $n";;
@@ -233,8 +235,19 @@ if [[ $cmd == resume ]]; then
  fi
 fi
 exec > >(tee -a "$RUN/logs/session.log") 2>&1
-restore(){ local rc=$?; trap - EXIT; if [[ -n ${keeper:-} ]]; then kill "$keeper" 2>/dev/null || :; fi; if [[ ${PERMS:-0} == 1 ]]; then sudo -n sysctl -w "kernel.kptr_restrict=$OLD_KPTR" "kernel.perf_event_paranoid=$OLD_PERF" || echo "WARNING: restore manually: sudo sysctl -w kernel.kptr_restrict=$OLD_KPTR kernel.perf_event_paranoid=$OLD_PERF" >&2; fi; exit "$rc"; }
-trap restore EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+restore(){
+ local rc=$?
+ trap - EXIT
+ trap '' INT TERM HUP
+ poll_restore || rc=1
+ if [[ -n ${keeper:-} ]]; then kill "$keeper" 2>/dev/null || :; fi
+ if [[ ${PERMS:-0} == 1 ]]; then
+  sudo -n sysctl -w "kernel.kptr_restrict=$OLD_KPTR" "kernel.perf_event_paranoid=$OLD_PERF" ||
+   echo "WARNING: restore manually: sudo sysctl -w kernel.kptr_restrict=$OLD_KPTR kernel.perf_event_paranoid=$OLD_PERF" >&2
+ fi
+ exit "$rc"
+}
+trap restore EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 permissions(){
  sudo -v; OLD_KPTR=$(sysctl -n kernel.kptr_restrict); OLD_PERF=$(sysctl -n kernel.perf_event_paranoid); PERMS=1
  sudo sysctl -w kernel.kptr_restrict=0 kernel.perf_event_paranoid=0
@@ -258,7 +271,16 @@ record_one(){
  if [[ $n == desktop ]]; then
   python3 "$BASE/scripts/desktop_context.py" "$RUN" before "${WORKDIR:-$HOME/.local/share/hc-desktop-workload}" || echo 'WARNING: Desktop context unavailable'
  fi
+ # Read the boot clock outside perf. A timing failure must not invalidate a recording.
+ poll_prepare "$n"
+ local started= ended=
+ read -r started _ < /proc/uptime || started=
  record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"
+ read -r ended _ < /proc/uptime || ended=
+ poll_restore || die "POLL restoration failed. Check logs/poll-$n.txt"
+ if [[ -n $started && -n $ended ]]; then
+  python3 "$BASE/scripts/build_history.py" "$RUN" "$n" "$started" "$ended" || echo "WARNING: Timing unavailable for $n" >&2
+ fi
  if [[ $n == desktop ]]; then
   python3 "$BASE/scripts/desktop_context.py" "$RUN" after || echo 'WARNING: Desktop counters unavailable'
  fi
@@ -314,7 +336,8 @@ esac
 case $cmd in
  all|resume|merge)
   merge
-  if [[ $PRESET == development-release && -z $requested_preset ]]; then
+  # A manual preset override has already replaced PRESET above.
+  if [[ $PRESET == development-release ]]; then
    read -r WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP WEIGHT_GAMING <<< "$RELEASE_BALANCED_WEIGHTS"
    WEIGHT_GAMING=${WEIGHT_GAMING:-0}
    select_names

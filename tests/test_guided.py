@@ -50,6 +50,7 @@ class GuideTests(unittest.TestCase):
         self.assertTrue(ok,log)
         self.assertIn('[OK]',log)
         self.assertIn('34 min 30 s',guided.review('balanced',plan))
+        self.assertIn('temporarily disable POLL',guided.review('balanced',plan))
         self.ui.menu=Mock(side_effect=['balanced','review',False])
         self.ui.guided_run()
         self.ui.execute.assert_not_called()

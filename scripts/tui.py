@@ -300,7 +300,7 @@ class UI:
             info+='\nCommand  ./autofdo.sh check --preset '+preset
             if not self.message(title,info+'\n\n'+log,True): return
             actions=[]
-            if ok and not check_only: actions.append(('Review session','review'))
+            if ok and not check_only: actions.append(('Review and start profiling','review'))
             if not ok and plan and plan['weights'][3] and Path(plan['script']).is_file():
                 actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
             actions.extend([('Open configuration','config'),('Run system check again','repeat'),('Back','back')])

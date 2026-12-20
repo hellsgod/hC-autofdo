@@ -107,6 +107,19 @@ def context(run, label):
     result['configured_weights'] = {n: cfg.get('WEIGHT_'+n.upper(), '0' if n == 'gaming' and cfg else None) for n in WORKLOADS} if label not in INDIVIDUAL else None
     meta = run / 'metadata.txt'
     lines = meta.read_text().splitlines() if meta.exists() else []
+    # Older runs have no observed setting. Never infer it from sample weights.
+    poll = {}
+    for line in lines:
+        m = re.fullmatch(r'CPUIDLE_POLL_([a-z]+)=(Enabled|Disabled|No POLL state|Unknown|Mixed \(\d+ of \d+ enabled\))', line)
+        if m:
+            poll[m[1]] = m[2]
+    if poll or 'DISABLE_IDLE_POLLING' in cfg:
+        result['DISABLE_IDLE_POLLING'] = cfg.get('DISABLE_IDLE_POLLING')
+        states = [poll.get(n, 'Unknown') for n in active]
+        result['idle_polling'] = (states[0] if len(set(states)) == 1 else
+            ', '.join(f'{n}: {v}' for n,v in zip(active,states)))
+        if result['idle_polling'] == 'Unknown':
+            result['idle_polling'] = None
     result['kernel'] = next((s.split()[2] for s in lines if s.startswith('Linux ') and len(s.split()) > 2), None)
     result['cpu'] = next((s.split(':',1)[1].strip() for s in lines if re.match(r'^(Model name|Modellname):',s)), None)
     result['llvm'] = next((s.strip() for s in lines if 'LLVM version ' in s), None)

@@ -80,6 +80,32 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout+result.stderr)
         return self.calls.read_text().splitlines()
 
+    def test_new_release_merges_both_profiles(self):
+        # Exercise the same all command as Guided profiling. Substitute the
+        # prepared recordings for machine setup, perf and conversion.
+        script = self.root/'autofdo.sh'
+        src = script.read_text()
+        start = src.index('new_run(){')
+        end = src.index('MERGE_LABEL=$PRESET', start)
+        src = src[:start] + 'RUN="$BASE/runs/test run"\n' + src[end:]
+        start = src.index('pending=()')
+        end = src.index('analysis(){', start)
+        src = src[:start] + src[end:]
+        start = src.index('case $cmd in', src.index('merge(){'))
+        end = src.index('case $cmd in\n all|resume|merge)', start)
+        script.write_text(src[:start]+src[end:])
+        (self.root/'config.conf').write_text(
+            'LLVM_DIR="$BASE"\nPERF_EVENT=test\nPERF_EVENT_OPTION=-e\n'
+            'GENERATE_SUBSYSTEM_STATS=false\nGENERATE_HTML_REPORT=false\n')
+        env = dict(os.environ, HC_AUTOFDO_INHIBITED='1')
+        subprocess.run([script,'all','--preset','development-release'],
+                       cwd=self.root, env=env, check=True, capture_output=True, timeout=15)
+        for label, names in [('development', {'kernel','llvm','schbench','desktop'}),
+                             ('balanced', {'schbench','desktop'})]:
+            self.assertTrue((self.run_dir/f'hC-{label}.afdo').is_file(), label)
+            self.assertTrue((self.run_dir/f'summary-{label}.txt').is_file())
+            self.assertEqual(set(load(self.run_dir,label)), names)
+
     def test_release_and_warm_resume(self):
         calls = self.cli()
         self.assertEqual(len(calls),8)
@@ -134,6 +160,21 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(tui.preset_weights('development-release'),['46','29','10','15','0'])
 
     def test_partial_resume_mock_recording(self):
+        self.partial_resume()
+
+    def test_resume_saved_poll_policy(self):
+        with (self.run_dir/'config.conf').open('a') as f:
+            f.write('DISABLE_IDLE_POLLING=true\n')
+        (self.root/'config.conf').write_text('DISABLE_IDLE_POLLING=false\n')
+        self.partial_resume(disable=True)
+
+    def partial_resume(self, disable=False):
+        script=self.root/'scripts/idle_poll.sh'
+        script.write_text(script.read_text().replace('/sys/devices/system/cpu/', './'))
+        state=self.root/'cpu0/cpuidle/state1'
+        state.mkdir(parents=True)
+        (state/'name').write_text('POLL\n')
+        (state/'disable').write_text('0\n')
         r = self.run_dir
         (r/'perf/perf-schbench.data').unlink()
         (r/'profiles/schbench.afdo').unlink()
@@ -146,11 +187,14 @@ class PipelineTests(unittest.TestCase):
         (self.root/'dbus.py').touch()
         self.exe('readelf','#!/bin/sh\necho "Build ID: abc"\necho ".debug_info x"')
         self.exe('schbench','#!/bin/sh\nexit 0')
-        self.exe('sudo','#!/bin/sh\necho "sudo $*" >>calls')
+        self.exe('sudo','''#!/bin/sh
+echo "sudo $*" >>calls
+if [ "$2" = tee ]; then shift; exec "$@"; fi
+''')
         self.exe('sysctl','#!/bin/sh\necho 2')
         self.exe('perf','''#!/bin/bash
 case "$1" in
- record) echo "record ${*##*-- }" >>calls
+ record) cat cpu0/cpuidle/state1/disable >> flags; sleep 0.05; echo "record ${*##*-- }" >>calls
  while [[ $1 != -o ]]; do shift; done; echo data > "$2";;
  buildid-list) echo "abc kernel";;
  report) echo "TOTAL events: 10"; echo "SAMPLE events: 10";;
@@ -166,6 +210,16 @@ done
         self.assertTrue(any(s.endswith(' -- schbench -t 2') for s in calls))
         self.assertEqual(sum(s.startswith('record ') for s in calls),2)
         self.assertIn('sudo -n sysctl -w kernel.kptr_restrict=2 kernel.perf_event_paranoid=2',calls)
+        self.assertEqual((self.root/'flags').read_text().split(),['0', '1' if disable else '0'])
+        self.assertEqual((state/'disable').read_text(),'0\n')
+        self.assertIn('CPUIDLE_POLL_schbench='+('Disabled' if disable else 'Enabled'),
+                      (r/'metadata.txt').read_text())
+        timing=r/'analysis/workload-durations.json'
+        saved=timing.read_bytes()
+        durations=json.loads(saved)['workloads']
+        self.assertEqual(set(durations),{'schbench'})
+        self.assertGreater(durations['schbench']['seconds'],0)
         self.assertEqual(load(r,'schbench'),{'schbench':21})
         self.assertIn('perf samples: 10',(r/'summary-balanced.txt').read_text())
         self.assertEqual(self.cli(),[])
+        self.assertEqual(timing.read_bytes(),saved)

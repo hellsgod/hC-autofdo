@@ -8,6 +8,7 @@
 # EXPECTED_KERNEL_SUFFIX=-profile
 # DESKTOP_ENABLE_SMARTGIT=true
 # BUILD_ROOT="$HOME/build" # create directory first; disk-backed recommended with <=32 GiB RAM
+# DISABLE_IDLE_POLLING=true # false leaves CPU idle settings unchanged
 # PERIOD_DESKTOP=100009 # default; lower only if recording quality permits
 # DESKTOP_DURATION=1800 # seconds; applies to every preset
 

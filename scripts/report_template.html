@@ -332,6 +332,7 @@ function quality(p,c,compact=false){
   const worst=items.reduce((a,b)=>a.rank>=b.rank?a:b,{rank:-1,status:'Insufficient data',tone:'unknown'});
   const state=worst.status,tone=worst.tone;
   heading(p,'Recording quality',state,tone);
+  if('idle_polling' in c)el('p','CPU idle polling at recording start · '+(c.idle_polling||'Unknown'),p,'muted');
   if(!items.length)el('p','Recording counters are missing or were removed for sharing. Quality cannot be assessed.',p);
   for(const r of items){
     const block=el('div',undefined,p,'entry'),row=el('div',undefined,block,'row');
@@ -558,6 +559,7 @@ function multiOverview(d){
   const info=panel('Across '+n+' runs · '+(d.profile||'selected profile'));
   el('p','Each run contributes equally. Similarity describes profile shares and cannot establish a performance difference.'+(n===2?' With only two runs, spread describes a single difference. More independent runs are needed to assess repeatability.':''),info);
   const fields=[['cpu','processor model'],['kernel','kernel version'],['build_id','build ID'],['PERF_EVENT','sampling event']];
+  if(d.runs.some(r=>'idle_polling' in r.context))fields.push(['idle_polling','CPU idle polling']);
   const differences=fields.filter(([k])=>new Set(d.runs.map(r=>r.context[k]).filter(Boolean)).size>1).map(x=>x[1]);
   if(Object.keys(d.context_differences||{}).some(k=>k.startsWith('PERIOD_')))differences.push('sampling periods or their availability');
   if(differences.length)el('p','Recorded differences include '+differences.join(', ')+'. Treat this as a comparison across setups.',info,'muted');

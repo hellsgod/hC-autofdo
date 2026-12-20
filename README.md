@@ -55,7 +55,7 @@ Balanced and Interactive schedule about 35 minutes of activity by default. Gamin
 
 - **Do I need linux-hC?** No. You need a compatible profiling kernel, hardware branch sampling and the exact unstripped kernel image with debug information. A distribution kernel is usable only if those requirements are met. Check [requirements](#requirements-and-dependencies) before starting. The bundled desktop automation targets KDE Plasma Wayland.
 - **What is the kernel image for?** `vmlinux.unstripped` connects recorded addresses to kernel code. Its Build ID must match the running build. Even another build with the same version string can differ.
-- **Do I need root?** Start as your regular user. Recording requests sudo for temporary kernel profiling permissions. The [recording safeguards](#automatic-run-inhibition) also request sleep prevention.
+- **Do I need root?** Start as your regular user. Recording requests sudo for temporary profiling permissions and, by default, [CPU idle polling control](#cpu-idle-polling). The [recording safeguards](#automatic-run-inhibition) also request sleep prevention.
 - **Can I keep working?** Save your work first. Desktop automation controls windows and the pointer. Keep the session unlocked and leave it unattended. Unrelated activity can affect the profile.
 - **How much space?** The supplied presets check for at least 5 GiB in the project filesystem or 15 GiB for development. Development also checks for 20 GiB in the kernel build area. These are minimum checks. Allow additional space for data, debug images, builds and retained runs.
 - **Do I need a new profile after every update?** No fixed schedule applies. Consider re-recording after significant kernel, hardware or usage changes. A profile from another machine may represent different tasks. The exact Build ID requirement applies to interpreting recordings with their debug image.
@@ -104,6 +104,17 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 
 Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
 
+### Preparing for comparable runs
+
+For repeatable comparisons, I recommend starting each run from a fresh boot. A reboot is optional.
+
+1. Finish setup, including desktop dataset preparation if needed, then boot the kernel you want to profile.
+2. Log in and give background services a few minutes to settle. Try to wait about the same amount of time before each run.
+3. Keep unrelated applications closed and pause any downloads or builds.
+4. Start profiling from the TUI or command line. When comparing runs, keep the preset and workload settings the same unless you are testing a specific change.
+
+If you run the same workload twice without rebooting, Linux may already have the files it needs in memory. The second profile can then show less filesystem and decompression activity, even with identical settings. hC-AutoFDO records uptime and cached memory before the desktop workload and leaves the system cache intact.
+
 ## Part I – Easy Mode – Interactive TUI
 
 ### Launch
@@ -128,11 +139,23 @@ The no-argument launch requires an interactive terminal. The optional TUI uses P
 
 ### Your first profiling run
 
+For comparisons, see [Preparing for comparable runs](#preparing-for-comparable-runs).
+
 1. Complete [Getting started](#getting-started-both-modes). If you prefer, the guided check can launch desktop dataset preparation when the files are missing. Open `./autofdo.sh` as your regular user.
 2. Select **Guided profiling → Balanced**. The check runs without recording. It stops at the first blocking problem. Read the suggested fix, then press Enter for options. Use **Open configuration** to adjust paths or **Prepare desktop dataset** to generate test files. The check runs again when you return.
-3. Review the results and any warnings. A passed check means the initial requirements were met. The privileged hardware sampling test happens at recording start. Choose **Review session** to see the active settings, planned times, filenames and command.
+3. Review the results and any warnings. A passed check means the initial requirements were met. The privileged hardware sampling test happens at recording start. Choose **Review and start profiling** to see the active settings, planned times, filenames and command.
 4. Save work, close unrelated applications and leave the session unlocked. Choose **Start profiling** when ready. Cancel is the default. Keep the terminal open, answer any sudo prompts and allow the desktop automation to finish.
 5. Press Enter after the command finishes. Check the output filenames and recording notes. Choose **Open HTML report**, **Open profile directory**, **How to build with this profile** or **Recording details**. With automatic HTML disabled, generating a report remains optional.
+
+### How long will recording take?
+
+**Review and start profiling** opens the session preview. Recording still requires a separate **Start profiling** confirmation. Desktop, gaming and scheduler durations use the active settings, including the schbench `-r` value. Development Release builds each workload once and reuses those recordings for the second profile.
+
+An estimated build time marked `~` uses the median of up to five recent successful recordings per build in `runs/`. One match is enough. The number in parentheses shows how many builds contributed. With no match, the preview marks that stage as variable and shows the known subtotal. Allow extra time for setup, the final desktop cycle, conversion and merging.
+
+The estimator matches the CPU model. Kernel builds also match `KERNEL_VARIANT`, `KERNEL_ROOT`, `BUILD_ROOT` and `LLVM_DIR`. LLVM builds match `TC_BUILD_DIR` regardless of the output folder. Changed source revisions, local flags, power settings and load can affect timing even when these match. The kernel version can change between runs.
+
+Successful workloads save elapsed seconds in `analysis/workload-durations.json` outside perf sampling. For older runs the preview reads recognised timing lines from the end of the recording logs when a perf completion line and recording or profile evidence are available. Older build-only measurements may omit setup and cleanup. Missing or unreadable history does not block profiling.
 
 ### What should I use?
 
@@ -203,6 +226,8 @@ All commands remain available independently of the TUI. Run them from the projec
 
 ### Recording, resuming and merging
 
+For comparisons, see [Preparing for comparable runs](#preparing-for-comparable-runs).
+
 ```sh
 ./autofdo.sh check --preset balanced
 ./autofdo.sh all                         # balanced
@@ -233,6 +258,16 @@ Use `./autofdo.sh resume runs/run-a` to finish a run with its saved configuratio
 - Resume checks SHA-256 fingerprints of the individual profiles and their TXT and TSV statistics. It reuses a merged binary when the input fingerprints, target weights, factors and output fingerprint match. Missing summaries are rebuilt. Enabled subsystem and HTML reports are refreshed.
 
 The first resume of a pre-1.3 run rebuilds derived statistics and merges with the configured LLVM tools because it has no verification data yet. Preserve copies of older derived files if you need those exact artifacts. Existing recordings are retained. To view an archived run, use `report`, `compare` or `multi-compare` directly.
+
+### CPU idle polling
+
+New runs default to `DISABLE_IDLE_POLLING=true`. The CPU can briefly loop while waiting for work. Branch sampling can give this loop (`poll_idle`) substantial profile weight. Temporarily disabling the CPUidle POLL state changes the recording conditions and can affect wake-up behaviour. A smaller share alone does not demonstrate a faster kernel. To profile with your usual settings, put `DISABLE_IDLE_POLLING=false` in `config.conf`.
+
+Before each workload, hC-AutoFDO finds POLL by name on each CPU, saves the enabled entries in `logs/poll-<workload>.txt`, disables them through sysfs with sudo and verifies the change. CPUs without POLL are skipped. Already disabled entries and other idle states are left alone. No cpupower package or extra monitoring process is required. The governor and boot parameters are unchanged. A failed write or verification stops recording and triggers cleanup.
+
+Restoration runs immediately after capture and on errors, Ctrl+C, TERM or HUP. A forced kill, CPU hotplug or lost sudo access can prevent cleanup. If needed, check the affected workload log and confirm each listed state still has the name POLL before restoring its original `disable` value of 0. Avoid changing CPU idle settings during capture.
+
+Resume uses the saved policy for pending recordings. Older runs without this setting leave idle states unchanged. Completed recordings, merges and report generation never change idle states. The run snapshot records the requested policy. `metadata.txt` and the report describe the observed setting at the start of each workload. Missing historical observations remain unknown. Compare profiles recorded under similar conditions.
 
 ### Automatic run inhibition
 
@@ -603,6 +638,8 @@ The desktop duration can be overridden for any preset with `DESKTOP_DURATION=360
 
 I use `development-release` to generate both profiles for linux-hC without repeating the profiling session. Each profile has a separate `summary-<preset>.txt`. The release preset reuses the same converted individual profiles for both merges; it does not repeat the recordings. Its balanced weights are saved at run creation.
 
+If an earlier Development Release run produced only `hC-development.afdo`, run `./autofdo.sh merge "$RUN" --preset balanced` to add the missing profile from the converted schbench and desktop profiles. This uses the current Balanced preset. To use the original saved weights for both outputs, run `./autofdo.sh merge "$RUN"` without an override.
+
 ## Requirements and dependencies
 
 The running kernel must support the selected PMU event and branch-stack recording. The build ID of `vmlinux.unstripped` must match the running kernel; a matching kernel release name alone is insufficient.
@@ -709,6 +746,7 @@ Important settings:
 | `PERF_EVENT`, `PERF_EVENT_OPTION` | Automatic or manual PMU event selection. |
 | `SCHBENCH_ARGS` | Automatic or manual schbench arguments. |
 | `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
+| `DISABLE_IDLE_POLLING` | Temporarily disable CPUidle POLL for new recordings (default `true`). Set `false` to preserve your current settings. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
 | `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (both default to 1800). |
 | `DESKTOP_KWIN_MODE` | Reuse the KWin script (`persistent`, default) or load it per action (`legacy`). |

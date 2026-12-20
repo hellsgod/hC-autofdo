@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read-only explanations for the interactive frontend."""
+import build_history
 import platform
 import re
 import subprocess
@@ -43,11 +44,14 @@ def check(base, preset):
                           cwd=base, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           stdin=subprocess.DEVNULL, text=True, errors='replace')
     prefix, marker, body = proc.stdout.partition('HC_PLAN\0')
-    fields = body.split('\0',13)
-    if not marker or len(fields)!=14:
+    fields = body.split('\0',19)
+    if not marker or len(fields)!=20:
         return None, False, proc.stdout.strip() or 'Check failed before configuration was loaded.'
     keys = ('script','desktop','gaming','args','html','subsystems','second','image')
     plan = dict(zip(keys, fields[:6]+fields[11:13]))
+    plan['disable_poll'] = fields[18]=='true'
+    plan['history_root'] = Path(base)/'runs'
+    plan['settings'] = dict(zip(('KERNEL_VARIANT','KERNEL_ROOT','BUILD_ROOT','LLVM_DIR','TC_BUILD_DIR'),fields[13:18]))
     plan['weights'] = list(map(int,fields[6:11]))
     return plan, proc.returncode==0, (prefix+fields[-1]).strip()
 
@@ -81,19 +85,28 @@ def clock(seconds):
 
 def review(preset, plan):
     lines=[CHOICES[preset].split('|')[0].strip(), 'Kernel  '+platform.release()]
+    cpu=None
     try:
         cpu=next(x.split(':',1)[1].strip() for x in Path('/proc/cpuinfo').read_text().splitlines() if x.startswith('model name') and ':' in x)
         lines.append('CPU     '+cpu)
     except (StopIteration,OSError):
         pass
     weights=plan['weights']
+    history = build_history.estimates(plan['history_root'],cpu,plan['settings'],
+        [k for k,w in zip(NAMES,weights) if w]) if 'history_root' in plan else {}
     total=0
     variable=False
     match=re.search(r'(?:^|\s)-r\s*(\d+)(?:\s|$)',plan['args'])
     durations=[None,None,match[1] if match else None,plan['desktop'],plan['gaming']]
     lines.append('\nActivity                 Target weight     Planned duration')
-    for label,w,d in zip(LABELS,weights,durations):
+    for name,label,w,d in zip(NAMES,LABELS,weights,durations):
         if not w:
+            continue
+        if name in history:
+            seconds,count=history[name]
+            total+=seconds
+            unit='build' if count==1 else 'builds'
+            lines.append(f'{label:24} {100*w/sum(weights):6.1f}%           ~{clock(seconds)} ({count} {unit})')
             continue
         known=d and d.isdecimal() and int(d)>0
         if known:
@@ -106,10 +119,16 @@ def review(preset, plan):
         if not parts or not sum(parts):
             raise ValueError('Invalid Balanced weights for the second profile.')
         lines.append('Second profile (Balanced) reuses recordings. Target weights are '+', '.join(f'{label} {100*w/sum(parts):.1f}%' for label,w in zip(LABELS,parts) if w))
-    lines += ['', 'Recording estimate  '+clock(total)+(' plus variable stages' if variable else ''),
+    if history:
+        lines.append('~ Median of up to five recent matching builds. Actual times may vary.')
+    if any(weights[i] and NAMES[i] not in history for i in (0,1)):
+        lines.append('No matching history for builds marked variable.')
+    estimate=('~' if history else '')+clock(total) if total else 'variable'
+    lines += ['', 'Recording estimate  '+estimate+(' plus variable stages' if variable and total else ''),
               'Allow extra time for complete desktop cycles, setup and conversion.',
               'Output  '+', '.join(outputs(preset)), 'HTML report  '+('on' if plan['html']=='true' else 'off'),
               'Subsystem analysis  '+('on' if plan['subsystems']=='true' else 'off'),
+              'CPU idle polling  '+('temporarily disable POLL where available' if plan.get('disable_poll') else 'leave unchanged'),
               'Sleep prevention requested at start. Sudo is needed for recording.',
               'Save work and close unrelated apps. Leave the session unlocked and unused.',
               'Desktop automation controls windows and the mouse.']
