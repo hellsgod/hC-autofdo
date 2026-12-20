@@ -10,11 +10,47 @@ if [[ ${1:-} == tui || ( $# == 0 && -t 0 && -t 1 ) ]]; then
  [[ $EUID != 0 ]] || { echo 'Run as normal user.' >&2; exit 1; }
  exec python3 "$BASE/scripts/tui.py"
 fi
+# Help also works before setup and while another run holds the recording lock.
+case ${1:-help} in
+ help|-h|--help)
+  echo "hC-AutoFDO v$VERSION"
+  cat <<'HELP'
+Usage: ./autofdo.sh COMMAND [OPTIONS]
+
+Getting started
+  tui                            Open Guided profiling (also the interactive default)
+  check [--preset NAME]          Check requirements without recording
+  all [--preset NAME]            Record, convert, analyse and merge
+  resume RUN                     Continue an interrupted run with its saved settings
+
+Existing data
+  report RUN_OR_COMPARISON [--redact] [--output FILE.html]
+  compare RUN_A RUN_B --output DIR [--preset NAME]
+          [--profile-a LABEL] [--profile-b LABEL] [--filter REGEX]
+  multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT]
+  Use a new directory for each comparison. Add --help to these three commands
+  for details. Refresh an existing comparison with report.
+
+Individual steps
+  record WORKLOAD [RUN] [--preset NAME]   Use --preset only for a new run
+  convert RUN                   Convert perf recordings to profiles
+  analyze RUN                   Check recording quality and profile statistics
+  profile-stats RUN             Refresh function statistics
+  subsystems RUN                Map functions to kernel subsystems
+  merge RUN [--preset NAME]     Combine existing profiles
+
+Presets: balanced (default), interactive, gaming, development, development-release
+Development Release produces development and balanced profiles in one session.
+Workloads: kernel, llvm, schbench, desktop, gaming
+Show the installed version with ./autofdo.sh --version.
+HELP
+  exit 0;;
+esac
 if [[ ${1:-} == report ]]; then
  shift
  exec python3 "$BASE/scripts/html_report.py" "$@"
 fi
-if [[ ${1:-} == compare || ${1:-} == multi-compare ]]; then
+if [[ ( ${1:-} == compare || ${1:-} == multi-compare ) && ${2:-} != --help && ${2:-} != -h ]]; then
  source "$BASE/defaults.conf"
  [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
  export GENERATE_HTML_REPORT
@@ -48,6 +84,8 @@ fi
 source "$BASE/defaults.conf"
 [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
 cmd=${1:-help}; shift || :
+guided=false
+if [[ $cmd == _guided_check ]]; then guided=true; cmd=check; fi
 requested_preset=; positional=()
 while (( $# )); do
  if [[ $1 == --preset ]]; then
@@ -103,7 +141,6 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  resolve_settings
  select_names
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
-case $cmd in help|-h|--help) echo 'Usage: autofdo.sh --version | [tui] | report RUN_OR_COMPARISON [--redact] [--output FILE] | check | all | resume RUN | record WORKLOAD [RUN] | convert RUN | analyze RUN | profile-stats RUN | subsystems RUN | compare RUN_A RUN_B --output DIR [--preset NAME] | multi-compare RUN RUN [RUN ...] --output DIR [--preset NAME] [--min-weight PCT] | merge RUN [--preset NAME] (new runs/check also accept --preset NAME; default balanced; development-release creates two profiles)'; exit;; esac
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
 check_kernel(){
  [[ -z $EXPECTED_KERNEL_SUFFIX || $(uname -r) == *"$EXPECTED_KERNEL_SUFFIX" ]] || die "Wrong kernel: $(uname -r)"
@@ -113,26 +150,39 @@ check_kernel(){
  echo "Kernel build ID: $a"
 }
 space(){ local avail; avail=$(df -Pk "$1" | awk 'END{print $4}'); (( avail >= $2*1024*1024 )) || die "Insufficient space: $1 (need $2 GiB)"; }
+passed(){
+ if [[ $guided == true ]]; then echo "[OK] $*"; fi
+}
 check(){
+ if [[ $guided == true ]]; then
+  # Keep resolved values separate from human-readable diagnostics.
+  printf 'HC_PLAN\0'; printf '%s\0' "$DESKTOP_SCRIPT" "$DESKTOP_DURATION" "$GAMING_DURATION" "$SCHBENCH_ARGS" "$GENERATE_HTML_REPORT" "$GENERATE_SUBSYSTEM_STATS" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$RELEASE_BALANCED_WEIGHTS" "$VMLINUX"
+ fi
  for c in perf python3 readelf sudo sysctl; do command -v "$c" >/dev/null || die "Missing $c"; done
  python3 -c "import dbus" >/dev/null 2>&1 || die "Missing python-dbus (required for run inhibition)"
+ passed "Recording tools and Python D-Bus bindings"
  check_kernel "$1"
+ passed "Running kernel matches the image and contains debug information"
  [[ -x $LLVM_DIR/bin/llvm-profgen && -x $LLVM_DIR/bin/llvm-profdata ]] || die 'Missing LLVM tools'
+ passed "LLVM profile conversion and merging tools"
  if active kernel; then
   command -v makepkg >/dev/null && [[ -x /usr/bin/time && -f $KERNEL_ROOT/$KERNEL_VARIANT/PKGBUILD ]] || die 'Missing kernel build requirements'
   space "$BUILD_ROOT" "$MIN_TMP_GIB"
+  passed "Kernel build requirements and build space"
  fi
  if active llvm; then
   [[ -x $TC_BUILD_DIR/build-llvm.py ]] || die 'Missing tc-build'
   [[ $(realpath -m "$LLVM_BENCH_DIR") != $(realpath -m "$LLVM_DIR") ]] || die 'Benchmark install overlaps active LLVM'
+  passed 'LLVM build paths and tc-build'
  fi
- if active schbench; then command -v schbench >/dev/null || die 'Missing schbench'; fi
+ if active schbench; then command -v schbench >/dev/null || die 'Missing schbench'; passed 'Scheduler workload (schbench)'; fi
  if active desktop; then
   [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'
-  if grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; fi
+  if grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; passed "Desktop dataset and required tools"; else passed "Custom desktop script present (dependencies unchecked)"; fi
  fi
- if active gaming; then gaming_workload check; fi
+ if active gaming; then gaming_workload check; passed "Gaming workload requirements"; fi
  space "$BASE" "$MIN_FREE_GIB"
+ passed "Run directory has at least $MIN_FREE_GIB GiB free"
  echo 'Preflight passed (privileged branch-stack test runs before recording).'
 }
 if [[ $cmd == check ]]; then check "$VMLINUX"; exit; fi
@@ -149,6 +199,10 @@ new_run(){
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
  { echo "hC AutoFDO v$VERSION"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
+ if [[ $cmd == all && -n ${HC_TUI_RESULT:-} ]]; then
+  (set -C; printf '%s' "$RUN" > "$HC_TUI_RESULT")
+  unset HC_TUI_RESULT
+ fi
  echo "Run: $RUN"
 }
 load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }

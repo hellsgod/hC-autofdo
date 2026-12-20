@@ -2,12 +2,24 @@
 # Copyright (C) 2026 hellsgod
 """Read-only comparison of v0.6 function statistics; no LLVM required."""
 import argparse
+import recording_quality as quality
 import csv
 import json
 import re
 import shlex
 import sys
 from pathlib import Path
+
+# Shared display names for console summaries and offline reports.
+METRIC_LABELS = {
+    'functions_a':'Functions A', 'functions_b':'Functions B',
+    'total_weight_a':'Profile weight A', 'total_weight_b':'Profile weight B',
+    'common':'Shared function count', 'new':'Only in B', 'missing':'Only in A',
+    'jaccard_pct':'Shared kernel functions (%)',
+    'weighted_overlap_pct':'Profile weight overlap (%)',
+    'top20_overlap':'Top 20 overlap', 'top20_size_a':'Top set A', 'top20_size_b':'Top set B',
+    'top20_share_a_pct':'Top 20 share A (%)', 'top20_share_b_pct':'Top 20 share B (%)',
+}
 
 WORKLOADS = ('kernel', 'llvm', 'schbench', 'desktop', 'gaming')
 
@@ -141,29 +153,28 @@ def context_lines(ca, cb, la, lb, differences, statuses):
         if key not in special:
             lines.append(f'{key}: {cell(ca, "a", key)} -> {cell(cb, "b", key)}')
     for key, heading in [('configured_weights', 'Configured recording weights (run snapshot)'), ('merge_weights', 'Actual profile merge weights (factor / actual % / target %)'), ('recording_quality', 'Recording quality per workload')]:
-        if key not in differences: continue
+        if key not in differences and key != 'recording_quality': continue
         lines += ['', heading + ':', 'Workload / field\tA\tB']
         def val(ctx, label, n, field=None):
             if not applicable(ctx, label, key): return 'Not applicable'
             if key != 'configured_weights' and not applicable(ctx, label, 'PERIOD_'+n.upper()): return 'Not applicable'
             entry = (ctx.get(key) or {}).get(n)
+            if key == 'recording_quality':
+                return quality.assess(entry)['fields'][field]
             if entry is None: return 'Unknown'
             if key == 'merge_weights': return f"{entry['factor']} / {entry['actual_pct']:.3f} / {entry['target_pct']:.3f}"
-            if key == 'recording_quality':
-                match = re.search(r'(?:^|[;\n])\s*'+re.escape(field)+r':\s*([^;\n]+)', entry)
-                return match[1] if match else 'Unknown'
             return str(entry)
         for n in WORKLOADS:
             if key != 'configured_weights' and not any(applicable(c,l,'PERIOD_'+n.upper()) for c,l in [(ca,la),(cb,lb)]): continue
-            fields = ['perf samples','THROTTLE','UNTHROTTLE','LOST records','LOST_SAMPLES records','THROTTLE per million samples'] if key == 'recording_quality' else [None]
+            fields = quality.COLUMNS if key == 'recording_quality' else [None]
             for field in fields:
                 lines.append(f'{n + (" / "+field if field else "")}\t{val(ca,la,n,field)}\t{val(cb,lb,n,field)}')
             if key == 'recording_quality':
                 for side, ctx in [('A',ca),('B',cb)]:
                     entry = (ctx.get(key) or {}).get(n) or ''
-                    for warning in entry.splitlines():
-                        if warning.startswith('WARNING:') or ': reported lost samples:' in warning: lines.append(f'{n} [{side}] {warning}')
-    if not differences: lines.append('None among tracked fields')
+                    for warning in quality.extras(entry,n):
+                        lines.append(f'{n} [{side}] {warning}')
+    if not differences: lines.insert(1,'None among tracked fields')
     return lines
 
 
@@ -208,7 +219,7 @@ def compare(a, b, pattern=None):
     return metrics, selected, dict(functions=len(selected),share_a_pct=sum(r['share_a_pct'] for r in selected),share_b_pct=sum(r['share_b_pct'] for r in selected))
 
 
-def subsystem_comparison(run_a, run_b, la, lb, a, b, ca, cb):
+def subsystem_comparison(run_a, run_b, la, lb, a, b, ca, cb, *, verified=None):
     # Never compare stale reports or different classification schemas.
     reports = []
     for run, label, counts, ctx in ((run_a,la,a,ca),(run_b,lb,b,cb)):
@@ -218,6 +229,8 @@ def subsystem_comparison(run_a, run_b, la, lb, a, b, ca, cb):
                 raise ValueError('schema, profile or Build ID mismatch')
             if {n:e['samples'] for n,e in d['functions'].items()} != counts:
                 raise ValueError('stale profile weights')
+            if verified is not None and not reports:
+                verified.update(d['functions'])
             groups = {}
             for e in d['functions'].values():
                 k=e['subsystem']; groups[k]=groups.get(k,0)+e['samples']
@@ -235,10 +248,11 @@ def subsystem_comparison(run_a, run_b, la, lb, a, b, ca, cb):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(prog='autofdo.sh compare', description='Compare two profiles offline. Changes are B minus A.')
     p.add_argument('run_a',type=Path); p.add_argument('run_b',type=Path)
     p.add_argument('--preset',default='balanced',help='Default profile label for both sides')
-    p.add_argument('--profile-a'); p.add_argument('--profile-b')
+    p.add_argument('--profile-a',help='Starting profile label (overrides --preset for A)')
+    p.add_argument('--profile-b',help='Second profile label (overrides --preset for B)')
     p.add_argument('--filter',help='Case-sensitive Python regular expression; global metrics unchanged')
     p.add_argument('--output',type=Path,required=True,help='New output directory (must not exist)')
     args=p.parse_args()
@@ -252,8 +266,8 @@ def main():
     unknown = [k for k in keys if 'unknown' in statuses[k].values()]
     na = [k for k in keys if 'not_applicable' in statuses[k].values()]
     data=dict(schema_version=1,profile_a={'run':args.run_a.name,'label':la,'context':ca},profile_b={'run':args.run_b.name,'label':lb,'context':cb},metrics=metrics,filter=args.filter,filtered=filtered,context_differences=differences,unknown_context=unknown,not_applicable_context=na,context_status=statuses,functions=rows)
-    lines=[f'Profile comparison: {args.run_a.name} [{la}] vs {args.run_b.name} [{lb}]','Relative LLVM sample weights, not CPU time or performance.','Global metrics (unfiltered):']
-    lines += [f'{k}: {v:.6f}' if isinstance(v,float) else f'{k}: {v}' for k,v in metrics.items()]
+    lines=[f'Profile comparison: {args.run_a.name} [{la}] vs {args.run_b.name} [{lb}]','Shares describe relative profile weights. They do not measure CPU time or performance.','Changes are B minus A. Only in A or B refers to profile presence.', 'Global metrics (unfiltered):']
+    lines += [f'{METRIC_LABELS[k]}: {v:.6f}' if isinstance(v,float) else f'{METRIC_LABELS[k]}: {v}' for k,v in metrics.items()]
     lines += [''] + context_lines(ca,cb,la,lb,differences,statuses)
     lines += ['Not applicable context: '+(', '.join(na) or 'none'), 'Status refers to profile presence, not kernel source availability.']
     lines += ['Unknown context: '+(', '.join(unknown) or 'none among tracked fields'),f'Filter: {args.filter!r}; matching functions: {filtered["functions"]}',f'Matching share: {filtered["share_a_pct"]:.6f}% -> {filtered["share_b_pct"]:.6f}%','', 'Largest absolute changes (percentage points):','Function\tRank A\tRank B\tShare A (%)\tShare B (%)\tDelta (pp)\tStatus']

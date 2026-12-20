@@ -2,12 +2,40 @@
 # Copyright (C) 2026 hellsgod
 """Standalone offline reports from existing analysis files; no LLVM required."""
 import argparse
+import knowledge
+import re
+import recording_quality as quality
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path
-from compare import load, context, subsystem_comparison
+from compare import METRIC_LABELS, load, context, subsystem_comparison
+
+
+def safe_paths(entry):
+    # Only include source-tree relative paths for resolved symbols. Never copy addresses.
+    from subsystems import ROOTS
+    paths=entry.get('paths')
+    if entry.get('status') not in ('unique','same_subsystem') or not isinstance(paths,list):
+        return []
+    return sorted({p for p in paths if isinstance(p,str) and p.partition('/')[0] in ROOTS
+                   and re.fullmatch(r'[a-z_]+/(?:[a-zA-Z0-9_+.-]+/)*[a-zA-Z0-9_+.-]+',p)
+                   and not {'.','..'}.intersection(p.split('/'))})
+
+
+def explanation_coverage(rows):
+    """Rows are in profile rank order. Keep LLVM weights exact until division."""
+    total = weight = count = top = 0
+    for index, row in enumerate(rows):
+        samples = int(row['samples'])
+        total += samples
+        if row['function'] in knowledge.FUNCTIONS:
+            weight += samples
+            count += 1
+            top += index < 20
+    return dict(weight=str(weight), count=count, top=top,
+                share_pct=100 * weight / total if total else None)
 
 
 def run_data(run):
@@ -17,8 +45,13 @@ def run_data(run):
         counts = load(run, label)
         ctx = context(run, label)
         total = sum(counts.values())
-        sub = subsystem_comparison(run,run,label,label,counts,counts,ctx,ctx)
+        verified={}
+        sub = subsystem_comparison(run,run,label,label,counts,counts,ctx,ctx,verified=verified)
         profiles[label] = dict(context=ctx, total=str(total), functions=[dict(rank=i,function=n,samples=str(w),share_pct=100*w/total) for i,(n,w) in enumerate(sorted(counts.items(),key=lambda x:(-x[1],x[0])),1)], subsystems=sub)
+        if sub['status']=='available':
+            for row in profiles[label]['functions']:
+                entry=verified[row['function']]
+                row.update(subsystem=entry['subsystem'],resolution=entry['status'],sources=safe_paths(entry))
     if not profiles:
         raise ValueError('No profile statistics found; run profile-stats first')
     return dict(kind='run',name=run.name,profiles=profiles)
@@ -30,6 +63,8 @@ def redact(data):
         data['name']='Redacted run'
         for p in data['profiles'].values():
             p['context']={}
+            for row in p['functions']:
+                row.pop('sources',None)
             if p['subsystems']['status']!='available': p['subsystems']['reason']='Subsystem analysis unavailable'
     else:
         d=data['comparison']; data['name']='Redacted comparison'
@@ -41,6 +76,21 @@ def redact(data):
             if k in d and d[k]['status']!='available':
                 d[k].pop('reasons',None); d[k]['reason']='Subsystem analysis unavailable'
     return data
+
+
+def prepare_quality(data):
+    """Derive ratings after redaction, including for older comparison JSON."""
+    if data['kind']=='run':
+        groups=data['profiles'].values()
+    else:
+        d=data['comparison']
+        groups=d['runs'] if data['kind']=='multi' else [d['profile_a'],d['profile_b']]
+    for group in groups:
+        c=group.get('context') or {}
+        entries=c.pop('recording_quality',None) or {}
+        c['quality_checks']=[dict(key=name,raw=quality.describe(value,name) if value else '',
+                                  **quality.assess(value)) for name,value in entries.items()]
+    data['quality_policy']=quality.POLICY
 
 
 def generate(source, output=None, private=False):
@@ -64,11 +114,22 @@ def generate(source, output=None, private=False):
     else:
         data=run_data(source); default=source/'report.html'
     if private: redact(data)
+    prepare_quality(data)
+    if data["kind"] == "pair":
+        from pair_overview import overview
+        data["overview"] = overview(data["comparison"])
+    if data['kind'] == 'run':
+        for profile in data['profiles'].values():
+            profile['explanations'] = explanation_coverage(profile['functions'])
+    data['guide']=dict(areas=knowledge.AREAS,symbols=knowledge.FUNCTIONS,
+                       projects=knowledge.PROJECTS,legacy=knowledge.LEGACY)
     output=Path(output) if output else default.with_name('report-redacted.html') if private else default
     if output.suffix.lower()!='.html': raise ValueError('Output must have .html extension')
     payload=json.dumps(data,ensure_ascii=True,allow_nan=False).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
     template=Path(__file__).with_name('report_template.html').read_text()
-    html=template.replace('/*__REPORT_DATA__*/',payload,1)
+    version=Path(__file__).resolve().parents[1].joinpath('VERSION').read_text().strip()
+    from html import escape
+    html=template.replace('/*__METRIC_LABELS__*/',json.dumps(METRIC_LABELS)).replace('__HC_VERSION__',escape(version)).replace('/*__REPORT_DATA__*/',payload,1)
     with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=output.parent,delete=False) as f:
         temp=Path(f.name)
         try: f.write(html); f.close(); os.replace(temp,output)
@@ -83,7 +144,12 @@ def optional(source):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('source',type=Path); p.add_argument('--output',type=Path); p.add_argument('--redact',action='store_true'); a=p.parse_args(); generate(a.source,a.output,a.redact)
+    p=argparse.ArgumentParser(prog='autofdo.sh report',description='Create or refresh an offline HTML report from saved analysis.')
+    p.add_argument('source',type=Path,help='Run directory, comparison directory or comparison JSON')
+    p.add_argument('--output',type=Path,help='Destination HTML file (default: report.html or report-redacted.html)')
+    p.add_argument('--redact',action='store_true',help='Remove run identifiers and recording context. Review the report before sharing.')
+    a=p.parse_args()
+    generate(a.source,a.output,a.redact)
 
 if __name__=='__main__':
     try: main()

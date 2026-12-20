@@ -2,6 +2,7 @@
 # Copyright (C) 2026 hellsgod
 """Analyze each LLVM dump once and reuse verified results across merges."""
 import hashlib
+from recording_quality import describe
 import json
 import math
 import subprocess
@@ -63,8 +64,15 @@ def analyze(run, tool, name, merged=False, force=False):
             and digest(txt) == state.get('txt') and digest(tsv) == state.get('tsv')):
         report = txt.read_text()
         stats = [state.get(k) for k in ('records', 'positive', 'total')]
-        if all(type(x) is int and x > 0 for x in stats) and report.startswith(header(*stats) + '\n'):
-            return (fingerprint, report, *stats)
+        if all(type(x) is int and x > 0 for x in stats):
+            current = header(*stats)
+            # Adapt verified v1.x display headings in memory only.
+            legacy = current.replace('total profile weight', 'total LLVM sample weight')
+            if report.startswith(legacy + '\n'):
+                report = current + report[len(legacy):].replace(
+                    '\nRank\tFunction\tSamples\t', '\nRank\tFunction\tProfile weight\t', 1)
+            if report.startswith(current + '\n'):
+                return (fingerprint, report, *stats)
     tmp = raw.with_suffix('.txt.partial')
     with tmp.open('w') as out:
         subprocess.run([tool, 'show', '--sample', '--all-functions', str(profile)],
@@ -97,7 +105,7 @@ def merge(run, tool, targets, label, resume):
     sums = []
     for n, (_, _, records, positive, total) in inputs.items():
         sums.append(total)
-        lines.append(f'{n}: {records} records, {positive} unique positive names, {total} total samples')
+        lines.append(f'{n}: {records} records, {positive} unique positive names, {total} total profile weight')
     weights = factors(selected.values(), sums)
     total = sum(w*s for w,s in zip(weights,sums))
     args = [tool, 'merge', '--sample']
@@ -121,13 +129,13 @@ def merge(run, tool, targets, label, resume):
         tmp.replace(out)
     fingerprint, report, *_ = analyze(run, tool, label, merged=True)
     lines.extend([f'Expected weighted total: {total}',
-                  '\nRecording quality (perf; distinct from LLVM sample weights):'])
+                  '\nRecording quality (perf counters):'])
     for n in selected:
         q = run / 'analysis' / f'perf-stats-{n}.txt'
-        lines.append(f'{n}: ' + (q.read_text().strip() if q.is_file() else 'not analyzed; run analyze'))
+        lines.append(f'{n}: ' + describe(q.read_text().strip() if q.is_file() else '', n))
     for n, data in inputs.items():
-        lines.extend([f'\nFunction-level analysis: {n} (LLVM sample weights)', data[1].rstrip()])
-    lines.extend([f'\nFunction-level analysis: {out.name} (LLVM sample weights)', report.rstrip()])
+        lines.extend([f'\nFunction-level analysis: {n} (profile weights)', data[1].rstrip()])
+    lines.extend([f'\nFunction-level analysis: {out.name} (profile weights)', report.rstrip()])
     summary = '\n'.join(lines) + '\n'
     dest = run / f'summary{suffix}.txt'
     if not resume or not dest.is_file() or dest.read_bytes() != summary.encode():

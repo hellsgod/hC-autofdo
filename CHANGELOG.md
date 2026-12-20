@@ -1,3 +1,70 @@
+## v2.0.0 – Guided profiling and analysis
+
+- Reopen saved comparisons under Compare profiles. Both menu paths share one searchable list. Profile A and B prompts explain the direction of changes.
+- Group command help by task and make it accessible before setup and during a recording. The README maps common tasks to both interfaces.
+- Use consistent names for profile weights, shared functions and overlap in the terminal and HTML. Human-readable headings changed. JSON and TSV fields remain compatible.
+- Reuse verified legacy profile statistics without running LLVM again just to update display headings. Existing HTML can be refreshed from saved data.
+- Workloads, sampling settings, preset weights, quality thresholds and comparison calculations are unchanged.
+
+## v1.9.2 – Clearer comparison labels
+
+- Use “Shared kernel functions (%)”, “Shared function count” and “Profile weight overlap (%)” in two-profile and multi-run HTML reports.
+- Keep Jaccard similarity searchable under Learn and illustrate the difference between a count and a percentage.
+- Existing comparison JSON can be rendered again. Metrics, export fields and recording behaviour are unchanged.
+
+## v1.9.1 – Understanding multiple runs
+
+- Explore weighted overlap and Jaccard similarity in an interactive heatmap. Select a pair for exact run identities and shared leading names.
+- Inspect the lowest relative variation and largest absolute variation for functions and verified subsystems. Filter highlights by mean share and open per-run details.
+- Flag different recording contexts, incomplete information and limited evidence with two runs. Existing multi-run reports can be refreshed offline.
+- No changes to recording, merging, statistics, CLI output formats or the two-profile comparison.
+
+## v1.9.0 – Understanding profile comparisons
+
+- Read a two-profile summary with A/B labels, shared names, weighted overlap and leading-list overlap.
+- Review recording context, workload selection, targets, shared sampling periods and recording quality together.
+- Explore the largest increases and decreases in profile share with clickable names and explicit filter scope.
+- Generate summaries offline from existing comparison JSON after any requested redaction. Recording, merging, comparison metrics and multi-run analysis are unchanged.
+
+## v1.8.2 – Profile weight and kernel projects
+
+- Use “Profile weight” throughout the HTML interface. Learn explains the difference between the LLVM profile format and the LLVM build workload.
+- Explore NAP, BORE and LRU_CAST in Learn and in function details. Keep earlier NAP names available for existing profiles.
+- Expand the guide from 100 to 116 functions. Regenerating reports can increase explanation coverage. Recording, profile weights and merging are unchanged.
+
+## v1.8.1 – Function explanation coverage
+
+- Expand the offline guide from 75 to 100 names, including five LRU_CAST functions marked as project context.
+- Show explained weight, leading functions and exact name counts for each run profile. Filter the function chart and table by explanation availability.
+- Regenerate existing HTML reports to update the guide. No new recording is required.
+
+## v1.8.0 – Explore kernel subsystems and functions
+
+- Select names in charts and tables to open accessible detail dialogs. Navigate between kernel areas, functions and recorded locations without losing table filters.
+- Search 39 source categories and 75 function explanations under Learn. NAP entries are marked as project context.
+- Reuse verified per-profile mappings. Exclude kernel addresses, suppress ambiguous paths and remove measured source paths from redacted reports.
+- Existing comparisons gain reference details. Refresh a run report to use its full mapping. Profiling, merging and recording quality thresholds are unchanged.
+
+## v1.7.1 – Recording quality thresholds
+
+- Apply the same per-workload rate and 20-event minimum in terminal output, TXT summaries, TUI results, HTML reports and profile comparisons.
+- Keep normal counts in the details. Highlight review and high rates, prioritise explicit losses and flag unavailable counters separately.
+- Recalculate from raw counters when refreshing older reports. No recording settings, profile weights or stored source measurements are changed by report generation.
+
+## v1.7.0 – Offline report overview and recording quality
+
+- Open the selected preset when available and summarise the largest mapped kernel areas, workload contributions and function shares.
+- Distinguish sampling interruptions, explicit loss records and unknown counters. Retain the original perf text and technical context in expandable sections.
+- Add a searchable offline glossary, clearer metric labels and navigation across report types. Use the installed release version in generated reports.
+- Regenerate from existing analysis files. Recording, profile generation and numerical comparison rules are unchanged.
+
+## v1.6.0 – Guided profiling
+
+- Choose a preset by use case, run the existing preflight and review effective weights, durations and filenames before confirming a recording.
+- Explain common setup failures and offer configuration, desktop preparation and rechecking from the same menu.
+- Show the actual final files and recording warnings after successful full runs and resumes. Open the directory, review counters, generate an optional report or read build guidance.
+- Keep the existing commands under Advanced profiling and document the first run, prerequisites and profile use. Recordings, presets, merge rules and HTML templates are unchanged.
+
 ## v1.5.1 – Desktop workload v1.1.1
 
 - Wait up to three seconds for the persistent Brave workload window before the first maximize action. Both KWin modes use a read-only check, with no additional sleep when the window is ready.

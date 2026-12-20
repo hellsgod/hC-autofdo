@@ -28,7 +28,7 @@ def read_profile(path):
 
 
 def header(records, positive, total):
-    return f'{records} records, {positive} unique positive names, {total} total LLVM sample weight'
+    return f'{records} records, {positive} unique positive names, {total} total profile weight'
 
 
 def summarize(source, prefix, parsed=None):
@@ -36,7 +36,7 @@ def summarize(source, prefix, parsed=None):
     rows = sorted(((name, weight) for name, weight in counts.items() if weight > 0), key=lambda row: (-row[1], row[0]))
     total = sum(counts.values())
     lines = [header(records, len(rows), total),
-             'Rank\tFunction\tSamples\tShare (%)']
+             'Rank\tFunction\tProfile weight\tShare (%)']
     for rank, (name, weight) in enumerate(rows[:20], 1):
         lines.append(f'{rank}\t{name}\t{weight}\t{100*weight/total:.6f}')
     for n in (5, 10, 20):

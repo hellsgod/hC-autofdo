@@ -3,6 +3,8 @@
 # Copyright (C) 2026 hellsgod
 """Optional keyboard-driven frontend; commands remain in autofdo.sh."""
 import curses
+import tempfile
+import guided
 import os
 import re
 import shlex
@@ -114,19 +116,25 @@ class UI:
                     if selected: return [items[i][1] for i in sorted(selected)]
                 elif visible: return items[visible[pos]][1]
 
-    def message(self,title,text):
+    def message(self,title,text,forward=False):
         self.s.erase(); self.line(0,title,curses.A_BOLD)
         import textwrap
-        h,w=self.s.getmaxyx()
-        lines=[part for line in str(text).splitlines() for part in (textwrap.wrap(line,max(1,w-3)) or [''])]
         offset=0
         while True:
-            self.s.erase(); self.line(0,title,curses.A_BOLD)
+            h,w=self.s.getmaxyx()
+            lines=[part for line in str(text).splitlines() for part in (textwrap.wrap(line,max(1,w-3),replace_whitespace=False) or [''])]
+            end=max(0,len(lines)-max(1,h-4))
+            offset=min(offset,end)
+            page=f'  [{offset+1}-{min(len(lines),offset+max(1,h-4))}/{len(lines)}]' if end else ''
+            self.s.erase(); self.line(0,title+page,curses.A_BOLD)
             for y,line in enumerate(lines[offset:offset+max(1,h-4)],2): self.line(y,line)
-            self.line(h-2,'Up/Down: scroll | Enter/Esc: back'); self.s.refresh(); k=self.s.getch()
+            self.line(h-2,'Up/Down: scroll | Enter: continue | Esc/q: back' if forward else 'Up/Down: scroll | Enter/Esc: back'); self.s.refresh(); k=self.s.getch()
             if k==curses.KEY_DOWN: offset=min(max(0,len(lines)-max(1,h-4)),offset+1)
             elif k==curses.KEY_UP: offset=max(0,offset-1)
-            elif k in (10,13,27,ord('q')): return
+            elif k==curses.KEY_NPAGE: offset=min(end,offset+max(1,h-4))
+            elif k==curses.KEY_PPAGE: offset=max(0,offset-max(1,h-4))
+            elif k in (10,13,curses.KEY_ENTER): return True
+            elif k in (27,ord('q')): return False
 
     def prompt(self,title,default=''):
         value=default
@@ -140,18 +148,18 @@ class UI:
             elif isinstance(k,str) and k.isprintable(): value+=k
 
     def confirm(self,title,detail):
-        self.message(title,detail)
+        if not self.message(title,detail,True): return False
         return self.menu('Proceed?', [('Cancel',False),('Yes, execute',True)]) is True
 
-    def execute(self,args, external=False):
+    def execute(self,args, external=False, *, approved=False, env=None):
         cmd=[str(x) for x in args] if external else ['./autofdo.sh',*[str(x) for x in args]]
         warning = '\n\nExisting derived files may be replaced by this command.' if not external and args[0] in ('merge','convert','analyze','profile-stats','subsystems','report','resume') else ''
-        if not self.confirm('Command preview',shlex.join(cmd)+warning): return False
+        if not approved and not self.confirm('Command preview',shlex.join(cmd)+warning): return False
         curses.def_prog_mode(); curses.endwin()
         rc=1
         try:
             print('\n$ '+shlex.join(cmd),flush=True)
-            try: rc=subprocess.call(cmd,cwd=BASE)
+            try: rc=subprocess.call(cmd,cwd=BASE,env=env)
             except KeyboardInterrupt: rc=130
             except OSError as e: print(e)
             print(f'\nExit status: {rc}')
@@ -161,8 +169,8 @@ class UI:
             curses.reset_prog_mode(); self.s.refresh()
         return rc==0
 
-    def choose_run(self, candidates=None, multi=False):
-        return self.menu('Select runs' if multi else 'Select run',[(run_label(p),p) for p in (directories(BASE/'runs') if candidates is None else candidates)],multi,True)
+    def choose_run(self, candidates=None, multi=False, title=None):
+        return self.menu(title or ('Select runs' if multi else 'Select run'),[(run_label(p),p) for p in (directories(BASE/'runs') if candidates is None else candidates)],multi,True)
 
     def preset(self, merge=False):
         presets = [p for p in PRESETS if (BASE / 'presets' / f'{p}.conf').is_file()]
@@ -181,9 +189,29 @@ class UI:
             options.append((f'{preset} | {detail}', preset))
         return self.menu('Preset (kernel / LLVM / schbench / desktop / gaming)', options)
 
-    def choose_profile(self, runs):
+    def choose_profile(self, runs, title='Select profile'):
         labels=sorted(set().union(*(set(profiles(p)) for p in runs)))
-        return self.menu('Select profile',[(p,p) for p in labels])
+        if not labels:
+            self.message(title, 'No profile statistics found. Select My profiles → Manage run → profile-stats for a completed run, or use Guided profiling to create one.')
+            return None
+        return self.menu(title,[(p,p) for p in labels])
+
+    def saved_comparisons(self):
+        items=[]
+        for path in directories(BASE/'comparisons'):
+            if (path/'multi-comparison.json').is_file():
+                kind='Multi-run'
+            elif (path/'comparison.json').is_file():
+                kind='Two profiles'
+            else:
+                continue
+            status='HTML ready' if guided.present(path/'report.html') else 'Generate HTML'
+            items.append((f'{kind} | {status} | {path.name}',path))
+        if not items:
+            self.message('Saved comparisons','No comparisons found in comparisons/. Choose Two profiles or Multi-run analysis to create one.')
+            return
+        selected=self.menu('Saved comparisons',items,search=True)
+        if selected: self.report(selected)
 
     def report(self,p):
         while True:
@@ -199,23 +227,28 @@ class UI:
         self.execute(['xdg-open',f],external=True)
 
     def compare(self,multi=False):
-        runs=directories(BASE/'runs'); label=self.choose_profile(runs)
+        runs=directories(BASE/'runs')
+        label=self.choose_profile(runs,'Common profile for all runs' if multi else 'Profile A · starting point')
         if label is None: return
-        a=self.choose_run([p for p in runs if label in profiles(p)],multi=multi)
+        candidates=[p for p in runs if label in profiles(p)]
+        if multi and len(candidates)<2:
+            self.message('Multi-run analysis',f'Only one run contains {label}. Choose a profile present in at least two runs.')
+            return
+        a=self.choose_run(candidates,multi=multi,title=f'{label} · mark at least two runs with Space' if multi else f'Run A · {label}')
         if a is None: return
         if multi:
             if len(a)<2: self.message('Multi-run analysis','Select at least two distinct runs.'); return
             args=['multi-compare',*a,'--preset',label]
-            minimum=self.prompt('Minimum mean weight (%) for TXT CV ranking','0.1')
+            minimum=self.prompt('Minimum mean share (%) for text CV ranking only','0.1')
             if minimum is None: return
             args+=['--min-weight',minimum]
         else:
-            other=self.choose_profile(runs)
+            other=self.choose_profile(runs,'Profile B · changes are B minus A')
             if other is None: return
-            b=self.choose_run([p for p in runs if other in profiles(p)])
+            b=self.choose_run([p for p in runs if other in profiles(p)],title=f'Run B · {other}')
             if b is None: return
             args=['compare',a,b,'--profile-a',label,'--profile-b',other]
-            pattern=self.prompt('Optional function regex filter (empty = all)')
+            pattern=self.prompt('Function filter (regex, leave empty for all functions)')
             if pattern is None: return
             if pattern: args+=['--filter',pattern]
         name=self.prompt('Comparison name (empty = automatic)')
@@ -233,6 +266,7 @@ class UI:
             if a=='Details':
                 meta=p/'metadata.txt'; self.message('Run details',run_label(p)+'\n\n'+(meta.read_text(errors='replace') if meta.is_file() else 'No metadata'))
             elif a=='HTML reports': self.report(p)
+            elif a=='resume': self.resume(p)
             elif a=='merge':
                 preset=self.preset(True)
                 if preset: self.execute(['merge',p,'--preset',preset])
@@ -241,42 +275,135 @@ class UI:
                 if n: self.execute(['record',n,p])
             else: self.execute([a,p])
 
-    def main(self):
+    def configure(self):
+        p=BASE/'config.conf'
+        choice=self.menu('Configuration',[('Edit local configuration','edit'),('View local configuration','view'),('View defaults','defaults')])
+        if choice=='defaults': self.message('Defaults',(BASE/'defaults.conf').read_text())
+        elif choice=='view': self.message('Local configuration',p.read_text() if p.exists() else 'No local configuration')
+        elif choice=='edit':
+            if not p.exists():
+                if not self.confirm('Create config.conf','Copy config.conf.example to config.conf?'): return
+                with p.open('x') as f: f.write((BASE/'config.conf.example').read_text())
+            editor=shlex.split(os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'nano')
+            self.execute([*editor,p],external=True)
+
+    def guided_run(self, check_only=False):
+        title='System readiness' if check_only else '1 / 3   How do you use your computer?'
+        preset=self.menu(title,[(v,k) for k,v in guided.CHOICES.items()])
+        if not preset: return
         while True:
-            a=self.menu('Main menu',[(x,x) for x in ('Start new run','Resume run','Manage runs','Merge profiles','Compare profiles','Multi-run analysis','HTML reports','Configuration','System check','Record single workload','Exit')])
-            if a in (None,'Exit'): return
+            plan,ok,log=guided.check(BASE,preset)
+            title=('System readiness' if check_only else '2 / 3   System readiness')+'  |  '+preset
+            info=('Preflight passed. Hardware sampling is tested at recording start.' if ok else
+                  'Check stopped. Later requirements are unverified.\n'+guided.advice(log))
+            if plan: info+='\nKernel image  '+plan['image']
+            info+='\nCommand  ./autofdo.sh check --preset '+preset
+            if not self.message(title,info+'\n\n'+log,True): return
+            actions=[]
+            if ok and not check_only: actions.append(('Review session','review'))
+            if not ok and plan and plan['weights'][3] and Path(plan['script']).is_file():
+                actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
+            actions.extend([('Open configuration','config'),('Run system check again','repeat'),('Back','back')])
+            if check_only and ok: actions.insert(0,('Done','back'))
+            choice=self.menu(title,actions)
+            if choice in (None,'back'): return
+            if choice=='prepare':
+                self.execute(['bash',plan['script'],'prepare-all'],external=True)
+            elif choice=='config': self.configure()
+            elif choice=='review':
+                args=['all','--preset',preset]
+                preview=guided.review(preset,plan)+'\n\n'+shlex.join(['./autofdo.sh',*args])
+                if not self.message('3 / 3   Review your session',preview,True): return
+                start=self.menu('Ready to record?',[('Cancel',False),('Start profiling',True)])
+                if start: self.record_session(preset,approved=True)
+                return
+
+    def record_session(self,preset,approved=False):
+        # Resolve only the directory created by this invocation, even with older runs present.
+        with tempfile.TemporaryDirectory() as tmp:
+            marker=Path(tmp)/'run'
+            ok=self.execute(['all','--preset',preset],approved=approved,
+                            env=dict(os.environ,HC_TUI_RESULT=str(marker)))
+            if not marker.is_file():
+                if ok: self.message('Run completed','Use My profiles to find the output directory.')
+                return
+            run=Path(marker.read_text()).resolve()
+            if run.parent!=(BASE/'runs').resolve() or not run.is_dir():
+                raise ValueError('Could not identify the new run directory.')
+        if ok: self.finished(run,preset)
+        else: self.message('Profiling stopped',f'Check the terminal output and logs in {run}. Use Resume profiling when ready.')
+
+    def resume(self,p):
+        if self.execute(['resume',p]): self.finished(p)
+
+    def finished(self,p,preset=None):
+        while True:
+            summary,details=guided.summary(p,preset)
+            if not self.message('Profiling results',summary,True): return
+            html=guided.present(p/'report.html')
+            choice=self.menu('Next steps',[
+                ('Open HTML report' if html else 'Generate HTML report (optional)','html'),
+                ('Open profile directory','folder'),('How to build with this profile','build'),
+                ('Recording details','details'),('Return to menu','back')])
+            if choice in (None,'back'): return
+            if choice=='html':
+                if html: self.open_report(p)
+                else: self.execute(['report',p])
+            elif choice=='folder': self.execute(['xdg-open',p],external=True)
+            elif choice=='build': self.message('Using your profile',guided.BUILD)
+            elif choice=='details': self.message('Recording details',details)
+
+    def advanced(self):
+        choice=self.menu('Advanced profiling',[(x,x) for x in (
+            'Start new run','Record single workload','Merge profiles','Manage runs','HTML reports','System check')])
+        if choice in ('Start new run','Record single workload','System check'):
+            preset=self.preset()
+            if not preset: return
+            if choice=='Start new run': self.record_session(preset)
+            elif choice=='System check': self.execute(['check','--preset',preset])
+            else:
+                name=self.menu('Workload',[(n,n) for n,w in zip(WORKLOADS,preset_weights(preset)) if int(w)])
+                if name: self.execute(['record',name,'--preset',preset])
+        elif choice=='Merge profiles':
+            p=self.choose_run()
+            if p:
+                preset=self.preset(True)
+                if preset: self.execute(['merge',p,'--preset',preset])
+        elif choice=='Manage runs':
+            p=self.choose_run()
+            if p: self.manage(p)
+        elif choice=='HTML reports':
+            kind=self.menu('Report source',[('Runs','runs'),('Comparisons','comparisons')])
+            if kind=='comparisons': self.saved_comparisons()
+            elif kind=='runs':
+                p=self.choose_run()
+                if p: self.report(p)
+
+    def main(self):
+        entries=[('Guided profiling  |  Start here','guided'),('Advanced profiling','advanced'),
+                 ('Resume profiling','resume'),('My profiles','profiles'),('Compare profiles','compare'),
+                 ('System readiness','check'),('Configuration','config'),('About AutoFDO','about'),('Exit','exit')]
+        while True:
+            a=self.menu('Main menu',entries)
+            if a in (None,'exit'): return
             try:
-                if a in ('Start new run','System check','Record single workload'):
-                    p=self.preset()
-                    if p:
-                        if a=='Record single workload':
-                            n=self.menu('Workload',[(n,n) for n,w in zip(WORKLOADS,preset_weights(p)) if int(w)])
-                            if n: self.execute(['record',n,'--preset',p])
-                        else: self.execute(['all' if a=='Start new run' else 'check','--preset',p])
-                elif a in ('Resume run','Manage runs','Merge profiles'):
+                if a in ('guided','check'): self.guided_run(a=='check')
+                elif a=='advanced': self.advanced()
+                elif a in ('resume','profiles'):
                     p=self.choose_run()
-                    if p:
-                        if a=='Manage runs': self.manage(p)
-                        elif a=='Resume run': self.execute(['resume',p])
-                        else:
-                            preset=self.preset(True)
-                            if preset: self.execute(['merge',p,'--preset',preset])
-                elif a in ('Compare profiles','Multi-run analysis'): self.compare(a=='Multi-run analysis')
-                elif a=='HTML reports':
-                    kind=self.menu('Report source',[('Runs','runs'),('Comparisons','comparisons')])
-                    if kind:
-                        p=self.choose_run() if kind=='runs' else self.menu('Comparisons',[(p.name,p) for p in directories(BASE/'comparisons') if (p/'comparison.json').is_file() or (p/'multi-comparison.json').is_file()],search=True)
-                        if p: self.report(p)
-                elif a=='Configuration':
-                    p=BASE/'config.conf'; choice=self.menu('Configuration',[('View defaults','defaults'),('View local configuration','view'),('Edit local configuration','edit')])
-                    if choice=='defaults': self.message('Defaults',(BASE/'defaults.conf').read_text())
-                    elif choice=='view': self.message('Local configuration',p.read_text() if p.exists() else 'No local configuration')
-                    elif choice=='edit':
-                        if not p.exists():
-                            if not self.confirm('Create config.conf','Copy config.conf.example to config.conf?'): continue
-                            with p.open('x') as f: f.write((BASE/'config.conf.example').read_text())
-                        editor=shlex.split(os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'nano')
-                        self.execute([*editor,p],external=True)
+                    if p and a=='resume': self.resume(p)
+                    elif p:
+                        action=self.menu(p.name,[('View or generate HTML reports','report'),('Open profile directory','folder'),('Kernel build instructions','build'),('Manage run','manage')])
+                        if action=='report': self.report(p)
+                        elif action=='folder': self.execute(['xdg-open',p],external=True)
+                        elif action=='build': self.message('Using your profile',guided.BUILD)
+                        elif action=='manage': self.manage(p)
+                elif a=='compare':
+                    multi=self.menu('Compare profiles',[('Two profiles',False),('Multi-run analysis',True),('Saved comparisons','saved')])
+                    if multi=='saved': self.saved_comparisons()
+                    elif multi is not None: self.compare(multi)
+                elif a=='config': self.configure()
+                elif a=='about': self.message('About AutoFDO',guided.ABOUT)
             except (OSError,ValueError) as e: self.message('Error',str(e))
 
 

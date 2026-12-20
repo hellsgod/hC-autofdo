@@ -126,7 +126,7 @@ def report(run, label, counts, mapped, bid):
     header = 'Subsystem\tFunctions\tSamples\tShare (%)\n'
     table = ''.join(f"{r['subsystem']}\t{r['functions']}\t{r['samples']}\t{r['share_pct']:.6f}\n" for r in rows)
     atomic(prefix.with_suffix('.tsv'),header+table)
-    atomic(prefix.with_suffix('.txt'),f'Profile: {label}\nBuild ID: {bid}\nRelative LLVM sample weights, not CPU time.\nWeighted coverage: {100*covered/total:.6f}%\n'+aligned(('Subsystem','Functions','Samples','Share (%)'), [(r['subsystem'],r['functions'],r['samples'],f"{r['share_pct']:.6f}") for r in rows])+'\n'+aligned(('Status','Functions','Samples'), [(k,n,w) for k,(n,w) in sorted(statuses.items())]))
+    atomic(prefix.with_suffix('.txt'),f'Profile: {label}\nBuild ID: {bid}\nShares describe relative profile weights. They do not measure CPU time.\nWeighted coverage: {100*covered/total:.6f}%\n'+aligned(('Subsystem','Functions','Profile weight','Share (%)'), [(r['subsystem'],r['functions'],r['samples'],f"{r['share_pct']:.6f}") for r in rows])+'\n'+aligned(('Status','Functions','Profile weight'), [(k,n,w) for k,(n,w) in sorted(statuses.items())]))
     atomic(prefix.with_suffix('.json'),json.dumps(dict(schema=SCHEMA,build_id=bid,profile=label,total_weight=total,coverage_pct=100*covered/total,subsystems=rows,statuses=dict(statuses),functions={n:dict(mapped[n],samples=w) for n,w in counts.items()}),indent=2)+'\n')
     print(f'Subsystems {label}: {100*covered/total:.6f}% weighted coverage')
 

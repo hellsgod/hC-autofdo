@@ -1,15 +1,64 @@
 # hC-AutoFDO
 
-Automated Linux kernel AutoFDO profiling, workload-specific profile merging and offline profile analysis.
+**Your hardware. Your workload. Your kernel.**
 
-Use the interactive terminal interface for guided profiling and comparisons, or the command line for direct control and automation. Both modes use the same profiling and analysis engine and produce the same files.
+hC-AutoFDO records how your Linux kernel handles everyday tasks, games or large software builds. It creates a file that helps LLVM optimise the next kernel you build.
 
-- [Easy Mode – Interactive TUI](#part-i--easy-mode--interactive-tui)
-- [Expert Mode – Command-Line Reference](#part-ii--expert-mode--command-line-reference)
-- [Requirements and dependencies](#requirements-and-dependencies)
-- [Configuration](#configuration)
-- [Presets](#presets-both-modes)
-- [License](#license)
+**New to AutoFDO?** Start with [Guided profiling](#your-first-profiling-run) and choose **Balanced** for everyday use. Recording leaves your installed kernel unchanged. To use the result you need to build, install and boot a kernel with the generated profile.
+
+[Requirements](#requirements-and-dependencies) · [First run](#your-first-profiling-run) · [Expert commands](#part-ii--expert-mode--command-line-reference) · [Presets](#presets-both-modes) · [Configuration](#configuration) · [License](#license)
+
+## Choose your next step
+
+| Goal | Interactive menu | Command |
+|---|---|---|
+| Check readiness | System readiness → Balanced | `./autofdo.sh check --preset balanced` |
+| Record a first profile | Guided profiling → Balanced | `./autofdo.sh all --preset balanced` |
+| Continue an interrupted session | Resume profiling | `./autofdo.sh resume runs/RUN` |
+| Review a run | My profiles → View or generate HTML reports | `./autofdo.sh report runs/RUN` |
+| Reopen or refresh a comparison | Compare profiles → Saved comparisons | `./autofdo.sh report comparisons/NAME` |
+
+Replace RUN and NAME with existing directory names. Start the interactive menu with `./autofdo.sh`. See [setup](#getting-started-both-modes) before recording.
+
+### Updating from 1.x
+
+Keep your local `config.conf`, custom presets, `runs/` and `comparisons/`. Back up local changes before replacing program files. Check the installed version with `./autofdo.sh --version`. Existing HTML files keep their original interface until refreshed. Choose **Generate / refresh HTML** for a saved run or comparison. A comparison only needs its saved JSON. Refreshing the HTML does not trigger recording or merging.
+
+Human-readable summaries now use the report terminology. For scripts, use JSON or TSV fields such as `jaccard_pct`, `weighted_overlap_pct` and `common`. Existing profile statistics keep their original headings until regenerated.
+
+## New to AutoFDO? Start here!
+
+### What does AutoFDO do?
+
+A compiler makes choices about where to place code and when to copy a small function into its caller. AutoFDO gives it examples of which parts of the kernel ran frequently during your chosen activities. A **workload** is one such automated activity. A **preset** chooses the activities and their contributions to the final profile.
+
+1. **Prepare.** Boot a kernel suitable for recording and keep its matching debug image.
+2. **Record.** Let the tool run the activities you selected. The Linux perf tool collects samples of kernel activity.
+3. **Generate.** LLVM converts the recordings into individual profiles. hC-AutoFDO combines them into one or two final files ending in `.afdo`.
+4. **Build.** Use the final file when building your kernel. Install and boot that build to try it.
+
+Performance depends on the kernel, hardware and workload. To check whether it helped, compare the kernels on tasks that matter to you.
+
+### Which profile fits me?
+
+| I use my computer for… | Choose | What runs with the supplied settings |
+|---|---|---|
+| Everyday desktop use and multitasking | **Balanced** | Desktop activity and a scheduler exercise |
+| Mostly desktop applications | Interactive | Same activities with more weight on desktop use |
+| Games and desktop applications | Gaming | Balanced activities plus automated Xonotic gameplay |
+| Compiling large software projects | Development | Kernel and LLVM builds plus desktop and scheduler activity |
+| Building both development and everyday kernels | Development Release | One development recording session producing two profiles |
+
+Balanced and Interactive schedule about 35 minutes of activity by default. Gaming schedules about 65 minutes. Development adds two builds of variable duration. Allow extra time for finishing a desktop cycle and processing the recordings. The [weight table](#presets-both-modes) explains the final mix. A 70% desktop weight does not mean that the desktop runs for 70% of the session.
+
+### Can I use it?
+
+- **Do I need linux-hC?** No. You need a compatible profiling kernel, hardware branch sampling and the exact unstripped kernel image with debug information. A distribution kernel is usable only if those requirements are met. Check [requirements](#requirements-and-dependencies) before starting. The bundled desktop automation targets KDE Plasma Wayland.
+- **What is the kernel image for?** `vmlinux.unstripped` connects recorded addresses to kernel code. Its Build ID must match the running build. Even another build with the same version string can differ.
+- **Do I need root?** Start as your regular user. Recording requests sudo for temporary kernel profiling permissions. The [recording safeguards](#automatic-run-inhibition) also request sleep prevention.
+- **Can I keep working?** Save your work first. Desktop automation controls windows and the pointer. Keep the session unlocked and leave it unattended. Unrelated activity can affect the profile.
+- **How much space?** The supplied presets check for at least 5 GiB in the project filesystem or 15 GiB for development. Development also checks for 20 GiB in the kernel build area. These are minimum checks. Allow additional space for data, debug images, builds and retained runs.
+- **Do I need a new profile after every update?** No fixed schedule applies. Consider re-recording after significant kernel, hardware or usage changes. A profile from another machine may represent different tasks. The exact Build ID requirement applies to interpreting recordings with their debug image.
 
 ## Motivation
 
@@ -77,39 +126,43 @@ The no-argument launch requires an interactive terminal. The optional TUI uses P
 | Space | Mark runs in multi-run selection |
 | Ctrl+U | Clear text input |
 
-### Main menu
-
-| Menu entry | Purpose |
-|---|---|
-| Start new run | Select a preset and execute the complete profiling workflow. |
-| Resume run | Continue an existing run using its saved configuration. |
-| Manage runs | Inspect metadata, record, convert, analyze, merge and generate statistics or reports. |
-| Merge profiles | Create an additional merged profile from existing individual profiles. |
-| Compare profiles | Compare two profiles, including different profiles within the same run. |
-| Multi-run analysis | Select multiple runs sharing a profile label and analyze stability. |
-| HTML reports | Generate, refresh or open normal and redacted reports for runs and comparisons. |
-| Configuration | View defaults or view/edit local configuration. |
-| System check | Select a preset and check its requirements. |
-| Record single workload | Start a new run recording one selected workload enabled by the chosen preset. |
-| Exit | Close the TUI. |
-
 ### Your first profiling run
 
-1. Open **Configuration** and edit the local configuration if necessary.
-2. Select **System check**, then `balanced` (or another suitable preset).
-3. Select **Start new run** and choose the desired preset.
-4. Review the command preview and confirm execution.
-5. After completion, press Enter to return to the menu. Use **HTML reports → Runs** to inspect the results.
+1. Complete [Getting started](#getting-started-both-modes). If you prefer, the guided check can launch desktop dataset preparation when the files are missing. Open `./autofdo.sh` as your regular user.
+2. Select **Guided profiling → Balanced**. The check runs without recording. It stops at the first blocking problem. Read the suggested fix, then press Enter for options. Use **Open configuration** to adjust paths or **Prepare desktop dataset** to generate test files. The check runs again when you return.
+3. Review the results and any warnings. A passed check means the initial requirements were met. The privileged hardware sampling test happens at recording start. Choose **Review session** to see the active settings, planned times, filenames and command.
+4. Save work, close unrelated applications and leave the session unlocked. Choose **Start profiling** when ready. Cancel is the default. Keep the terminal open, answer any sudo prompts and allow the desktop automation to finish.
+5. Press Enter after the command finishes. Check the output filenames and recording notes. Choose **Open HTML report**, **Open profile directory**, **How to build with this profile** or **Recording details**. With automatic HTML disabled, generating a report remains optional.
 
-The default balanced preset records schbench and desktop activity. The final profile is `hC-balanced.afdo` inside the new run directory. Use it in your final kernel build. See [Presets](#presets-both-modes) for other usage patterns.
+### What should I use?
+
+For Balanced, use `runs/<your-run>/hC-balanced.afdo`. Files in the run's `profiles/` directory are intermediate inputs. For Development Release, choose the final file matching the intended use of your kernel.
+
+An existing profile and good recording quality are separate questions. Check workloads marked Review suggested, High throttling or Loss reported before deciding whether to repeat a run. Missing statistics mean the counters are unknown. An optional missing HTML report or subsystem breakdown does not invalidate a completed merge.
+
+For linux-hC, make the profile available to the configurator and select it for the AutoFDO build. For a compatible kernel source tree, follow the [kernel AutoFDO build instructions](https://docs.kernel.org/dev-tools/autofdo.html). Enable `CONFIG_AUTOFDO_CLANG` and pass `CLANG_AUTOFDO_PROFILE` with the absolute file path to your LLVM build. Install using your usual process, keep a working boot entry and reboot.
+
+### Main menu
+
+| Entry | Purpose |
+|---|---|
+| Guided profiling | Choose a use case, check requirements and review a recording before starting. |
+| Advanced profiling | Start a run directly, record a single workload, merge, manage runs, access HTML reports or run the original system check. |
+| Resume profiling | Continue an interrupted run using its saved settings. |
+| My profiles | Open a directory, view or create reports, see build instructions or manage a run. |
+| Compare profiles | Compare two profiles, analyse multiple runs or reopen saved comparisons. |
+| System readiness | Check one preset without starting a recording. |
+| Configuration | View defaults or edit local settings. |
+| About AutoFDO | Learn how profiling works. |
+| Exit | Close the menu. |
 
 ### Compare existing runs
 
-For two profiles, select **Compare profiles**, choose the first profile and run, then the second profile and run. Optionally enter a function-name regular expression. You may compare different profiles from the same run.
+For two profiles, select **Compare profiles → Two profiles**, choose the first profile and run, then the second profile and run. Optionally enter a function-name regular expression. You may compare different profiles from the same run.
 
-For several runs:
+For several runs, use the following steps.
 
-1. Select **Multi-run analysis**.
+1. Select **Compare profiles → Multi-run analysis**.
 2. Choose a common profile, for example `balanced`.
 3. Mark at least two distinct runs with Space. Use `/` to filter the list; selections survive changes to the filter.
 4. Confirm with Enter and set the minimum mean weight for the TXT CV ranking (default `0.1%`).
@@ -120,9 +173,9 @@ Run lists are sorted newest first using the directory timestamp, with modificati
 
 ### Manage and inspect results
 
-Use **Manage runs** to inspect metadata, resume, record an individual workload, convert, analyze, generate function or subsystem statistics, merge or access HTML reports. Use **HTML reports → Comparisons** to revisit existing comparisons. Reports are generated offline and the browser is opened only on request.
+Use **Advanced profiling → Manage runs** to inspect metadata, resume, record an individual workload, convert, analyze, generate function or subsystem statistics, merge or access HTML reports. Use **Compare profiles → Saved comparisons** to find a comparison by name with `/`. Choose **Open HTML report** to read it or **Generate / refresh HTML** to update it. **Advanced profiling → HTML reports → Comparisons** opens the same list. Reports are generated offline and the browser is opened only on request.
 
-Every executed command is previewed and requires confirmation. The TUI temporarily returns to the normal terminal while the command runs, shows its exit status and returns to the menu. Existing derived files may be refreshed by the original commands. The TUI does not bypass preflight checks, locking or permission handling. The preset menu reads the current weights from the same trusted configuration files as the CLI. For new single-workload runs the menu lists only workloads with positive weights. Custom presets and arbitrary archive paths can be used through Expert Mode.
+Readiness checks run on selection. The TUI previews recording and processing commands before execution. The TUI temporarily returns to the normal terminal while the command runs, shows its exit status and returns to the menu. Existing derived files may be refreshed by the original commands. The TUI does not bypass preflight checks, locking or permission handling. The preset menu reads the current weights from the same trusted configuration files as the CLI. For new single-workload runs the menu lists only workloads with positive weights. Custom presets and arbitrary archive paths can be used through Expert Mode.
 
 ## Part II – Expert Mode – Command-Line Reference
 
@@ -221,7 +274,20 @@ PERIOD_DESKTOP=100009
 PERIOD_GAMING=100009
 ```
 
-A larger period reduces the nominal sampling frequency. If more than 1000 THROTTLE records are reported for a workload, the tool recommends increasing its corresponding `PERIOD_*` setting in `config.conf`. This is a practical advisory threshold, not an official perf limit or a measure of missing samples. The tool does not automatically change sampling periods. Review sample counts, losses and throttling together after any adjustment. On systems with consistently clean recordings, a lower period may be appropriate. For example, I use `PERIOD_DESKTOP=50009` on my Ryzen 9 9950X, while the more conservative default is better suited to my Ryzen 7 8845HS laptop.
+### How to read recording quality
+
+Each workload is rated separately. With complete counters and no reported losses, fewer than 20 THROTTLE events always count as **Normal**. From 20 events onwards, the tool compares the exact rate (THROTTLE events × 1,000,000 divided by perf samples) before rounding for display.
+
+| Events per million samples | Status | What to do |
+|---|---|---|
+| Up to 100 | Normal | No adjustment suggested. Small counts remain in Recording. |
+| Above 100 through 500 | Minor throttling | Informational only. |
+| Above 500 through 1,000 | Review suggested | Inspect the affected workload and check whether it recurs. |
+| Above 1,000 | High throttling | Consider increasing the corresponding `PERIOD_*` in `config.conf` if repeated. |
+
+Any positive LOST or LOST_SAMPLES record count or explicit per-event loss takes priority as **Loss reported**. Incomplete counters or zero samples otherwise give **Insufficient data**. UNTHROTTLE events indicate resumptions and are not added to THROTTLE. The overview shows the most serious status. Missing data takes precedence over normal or minor activity.
+
+These are project guidelines. A larger sampling period reduces the nominal sample frequency. The tool does not automatically change sampling periods. Review sample counts, losses and throttling together after any adjustment. On systems with consistently clean recordings, a lower period may be appropriate. For example, I use `PERIOD_DESKTOP=50009` on my Ryzen 9 9950X, while the more conservative default is better suited to my Ryzen 7 8845HS laptop.
 
 Run snapshots include resolved settings, matching vmlinux and the active desktop and gaming workload scripts. Metadata includes CPU topology, memory, filesystems, PCI devices when available, session type, tool versions and perf sysctl values at run creation. Workload execution output is recorded in logs. Source trees, toolchain binaries and all external desktop environment overrides are not archived. Review metadata before sharing it, as it may contain host, device and path information.
 
@@ -278,6 +344,21 @@ changes. Source attribution is not CPU time or measured performance.
 
 ### Offline profile comparison
 
+The two-profile HTML Overview treats the first selection as A and the second as B. Read **Profile similarity** for the overlap in weight and leading names. Two profiles can contain nearly the same functions but distribute their weight very differently. These numbers cannot establish a speedup.
+
+| HTML label | Meaning | Export field |
+|---|---|---|
+| Shared kernel functions (%) | Percentage of all distinct names across both profiles that appear in both (Jaccard similarity) | `jaccard_pct` |
+| Shared function count | Number of distinct names found in both profiles | `common` |
+| Profile weight overlap (%) | Sum of the smaller share for each function across the two profiles | `weighted_overlap_pct` |
+
+**Recording context** compares the CPU model, kernel, build ID, sampling event, workloads and target weights. A standalone workload contributes 100%. Targets come from the selected merge, independently of the original recording preset. Sampling periods are compared only for shared workloads. Missing values are unknown. The same CPU model can occur on different machines. Check **Recording** for individual workload ratings.
+
+**What changed from A to B?** highlights up to three increases and three decreases per category. Select a name for details. A move from 2% to 5% is +3 percentage points. A saved filter limits function highlights only. The subsystem summary excludes ambiguous and unclassified rows and keeps all profile weight in its denominator.
+
+Refresh a saved comparison with `./autofdo.sh report comparisons/a-b`. No new profiling is needed.
+
+
 Compare existing v0.6 TSV statistics without perf, LLVM, root privileges or the original binaries. Input runs can be anywhere, including archived runs. No input files are changed. Specify a new output directory outside both runs:
 
 ```bash
@@ -293,6 +374,18 @@ Outputs: `comparison.txt` (global metrics, context differences and top changes),
 Context output distinguishes unknown information from fields not applicable to the selected profile. Merge weights and recording quality are displayed per workload. JSON schema 1 retains its existing fields and adds `context_status` (per field and side: `known`, `unknown`, `not_applicable`) and `not_applicable_context`; `unknown_context` excludes non-applicable sides. When merge membership cannot be established from a summary, workload applicability remains conservative. `new` and `missing` refer only to positive-weight profile presence, not kernel source availability.
 
 ### Multi-run analysis
+
+In the HTML **Overview**, expand **Identify the runs** to match the run numbers to the inputs. The heatmap starts with the lowest **Profile weight overlap (%)**. Choose any off-diagonal cell for both metrics and the shared leading names. Switch to **Shared kernel functions (%)** to compare names regardless of weight. The selection stays on the same pair. The diagonal represents self-comparisons and is excluded from averages and extremes. **Comparison** includes the heatmap and detailed tables.
+
+**Which profile shares vary?** shows up to three entries per list for functions or subsystems.
+
+- **Lowest relative variation** ranks entries present in every run by increasing CV.
+- **Largest absolute variation** ranks nonzero sample standard deviations in percentage points, including zero shares for absent entries.
+- Both lists start at 0.1% mean share. Set the minimum to 0% to include small contributions. This display setting is independent of the CLI text ranking. Ambiguous and unclassified categories remain in the full table.
+- Select a name to inspect each run’s share. The lists measure different properties and can overlap. A low CV across just two runs gives limited evidence about repeatability.
+
+Regenerate an existing report with `./autofdo.sh report comparisons/my-multi-run`. The original comparison JSON is sufficient.
+
 
 ```bash
 ./autofdo.sh multi-compare runs/run-1 runs/run-2 runs/run-3 \
@@ -328,14 +421,39 @@ review before sharing.
 #### Reading the multi-run report
 
 The TXT report includes aligned context and workload quality tables, original
-recording weights separately from analyzed merge weights, and weighted overlap
-and Jaccard matrices. Function rankings show the top 20 by mean, absolute SD
+recording weights separately from analyzed merge weights, and matrices for Profile weight overlap (%)
+and Shared kernel functions (%). Function rankings show the top 20 by mean, absolute SD
 and CV. Subsystems are listed by mean and absolute SD. Use `--min-weight 0.1`
 (default) to set the minimum mean percentage for the TXT CV ranking only;
 valid range 0–100 inclusive. The threshold does not affect JSON/TSV data or calculations.
 Wide tables may require horizontal scrolling for many runs.
 
 ### Offline HTML reports
+
+**Start with Overview.** The profile selector opens the recorded preset when present. Development Release opens Development first. Choose an individual workload to see what it contributed before merging. The leading kernel areas, their combined weight and the workload mix are calculated locally from the selected data. The weight percentages do not measure CPU utilisation or predict a performance gain.
+
+- **Recording** distinguishes throttling, reported losses and missing counters. Expand the original perf output for exact counts. A review prompt alone does not invalidate the profile.
+- **Workloads** compares actual contributions with targets. Expand the recording snapshot to see the original settings.
+- **Functions** and **Subsystems** retain detailed, sortable tables. Filtering rows leaves the original percentages intact. Bar lengths are relative to the largest displayed share.
+- **Function explanation coverage** in a run’s Overview shows how much profile weight belongs to names in the offline guide. For example, all 20 leading functions can have explanations while accounting for only half the profile weight. The percentage includes all explained functions and uses the entire selected profile as its denominator. It measures the guide’s scope, independently of subsystem mapping and recording quality.
+- In **Functions**, choose **With explanation** or **Without explanation** to filter the chart and table. Ranks and shares stay relative to the full profile. Names must match exactly. The guide uses LRU_CAST v0.2.8 as a reference and cannot identify the installed patch revision.
+- **Profile weight** measures how much recorded activity is attributed to code in the resulting LLVM sample profile. The optional **LLVM build** is a separate workload. For example, Balanced combines Desktop and schbench. Check **Workloads** for the actual mix.
+- **Learn → Kernel projects** explains NAP, BORE and LRU_CAST. Expand a project to browse its functions, including a separate list of earlier NAP names.
+- **Learn** has two searches. Kernel reference covers 39 source categories and 116 function names. The glossary below it explains 23 terms, including recording quality, merge factors and comparison statistics.
+
+#### Explore a kernel function
+
+1. On **Overview**, select a kernel area such as **Scheduler**. You can also select names in **Functions** or **Subsystems**.
+2. Read the description and example, then search the list of functions assigned to that area. Rank and percentage refer to the full selected profile. Select a name such as `update_load_avg` for its weight and recorded source location.
+3. Use **Back** inside the dialog to return to the filtered list. **Close** or Esc returns to the report. Names are buttons, so Tab and Enter also work.
+
+The reference describes possible uses. A symbol alone cannot identify the program that triggered it. Missing descriptions leave the measured values intact. An unknown symbol can still have a verified source location. The guide uses exact names and does not guess from a prefix.
+
+**Source evidence.** For each run profile, the report checks the subsystem schema, Build ID, profile label and every function weight against the stored analysis. It includes relative source paths for resolved symbols only. Ambiguous and unresolved entries retain their weight. Redacted reports omit recorded paths and all reports omit symbol addresses. The public reference filenames in the guide are independent of the machine that recorded the profile. Pair and multi-run files retain aggregate values and link to explanations. Use the original run to inspect the recorded mapping.
+
+The offline entries in `scripts/knowledge.py` use [Linux source](https://codebrowser.dev/linux/linux/) as a general reference. Implementations can differ across builds. Project entries use [NAP](https://github.com/firelzrd/nap) v0.7.1, BORE v7.0.4 and LRU_CAST v0.2.8 as references. NAP scheduler callbacks can appear even when another idle governor is selected. They do not verify a specific patch revision. The report never fetches a source file.
+
+To refresh an existing run, select **My profiles → your run → View or generate HTML reports → Generate / refresh HTML**. To keep the previous file, choose a different filename with the CLI option `--output`. No new recording is necessary if the analysis files are available.
 
 A standalone `report.html` is generated after successful full runs, analysis, merge, resume,
 profile-stats, subsystems, compare and multi-compare operations. It uses existing

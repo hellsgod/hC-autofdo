@@ -2,6 +2,7 @@
 # Copyright (C) 2026 hellsgod
 """Descriptive multi-run profile analysis without LLVM or external dependencies."""
 import argparse
+import recording_quality as quality
 import csv
 import itertools
 import json
@@ -10,7 +11,7 @@ import re
 import statistics
 import sys
 from pathlib import Path
-from compare import load, context, context_status, applicable, MetricProfile, pair_metrics, subsystem_comparison, WORKLOADS
+from compare import METRIC_LABELS, load, context, context_status, applicable, MetricProfile, pair_metrics, subsystem_comparison, WORKLOADS
 
 
 def stability(profiles, key):
@@ -55,27 +56,24 @@ def context_report(contexts, label, differences, statuses):
         if not applicable(c,label,k): return 'Not applicable'
         if k != 'configured_weights' and not applicable(c,label,'PERIOD_'+n.upper()): return 'Not applicable'
         v = (c.get(k) or {}).get(n)
+        if k=='recording_quality': return quality.assess(v)['fields'][field]
         if v is None: return 'Unknown'
         if k == 'configured_weights': return str(v)
         if k == 'merge_weights': return f"{v['factor']} / {v['actual_pct']:.3f} / {v['target_pct']:.3f}"
-        m = re.search(r'(?:^|[;\n])\s*'+re.escape(field)+r':\s*([^;\n]+)',v)
-        return m[1].strip() if m else 'Unknown'
     for n in WORKLOADS:
         rows.append([n,*[cell(c,'configured_weights',n) for c in contexts]])
     lines += table(headers,rows)
     active = [n for n in WORKLOADS if any(applicable(c,label,'PERIOD_'+n.upper()) for c in contexts)]
     lines += ['', f'Analyzed profile: {label} — merge weights (factor / actual % / target %):']
     lines += table(headers,[[n,*[cell(c,'merge_weights',n) for c in contexts]] for n in active])
-    lines += ['', 'Recording quality per workload (perf; not LLVM sample weights):']
-    fields = ['perf samples','THROTTLE','UNTHROTTLE','LOST records','LOST_SAMPLES records','THROTTLE per million samples']
+    lines += ['', 'Recording quality per workload (perf counters):']
+    fields = quality.COLUMNS
     for n in active:
         lines += ['',n+':'] + table(headers,[[f,*[cell(c,'recording_quality',n,f) for c in contexts]] for f in fields])
         for i,c in enumerate(contexts,1):
             entry = (c.get('recording_quality') or {}).get(n) or ''
-            # Preserve all extra diagnostic lines, including recommendations.
-            for line in entry.splitlines():
-                if not any(line.startswith(f+':') for f in fields):
-                    lines.append(f'  Run {i}: {line}')
+            for line in quality.extras(entry,n):
+                lines.append(f'  Run {i}: {line}')
     lines += ['','Unknown context: '+(', '.join(k for k in statuses if 'unknown' in statuses[k]) or 'none')]
     return lines
 
@@ -100,7 +98,7 @@ def weight_arg(value):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(prog='autofdo.sh multi-compare',description='Compare one profile across at least two distinct runs offline.')
     p.add_argument('runs',nargs='+',type=Path)
     p.add_argument('--preset',default='balanced',help='Profile label shared by all runs')
     p.add_argument('--output',required=True,type=Path)
@@ -129,15 +127,19 @@ def main():
         else: unavailable.append(dict(run=i,reason=s['reason']))
     subs=stability(groups,'subsystem') if not unavailable else []
     data=dict(schema_version=1,profile=label,runs=[dict(id=i+1,path=str(r),context=c) for i,(r,c) in enumerate(zip(runs,contexts))],context_status=statuses,context_differences=differences,pairs=pairs,functions=functions,subsystems=dict(status='unavailable' if unavailable else 'available',reasons=unavailable,coverage_pct=coverage if not unavailable else None,rows=subs))
-    lines=[f'Multi-run profile analysis: {label} ({len(runs)} runs)','Relative LLVM sample weights, not CPU time or performance.','Descriptive statistics; not a controlled experiment. Each run has equal weight.','Absent functions/categories count as zero; sample standard deviation (n-1).','CV = 100 * standard deviation / mean; low-weight entries may have large CV.','']
+    lines=[f'Multi-run profile analysis: {label} ({len(runs)} runs)','Shares describe relative profile weights. They do not measure CPU time or performance.','Descriptive statistics; not a controlled experiment. Each run has equal weight.','Absent functions/categories count as zero; sample standard deviation (n-1).','CV = 100 * standard deviation / mean; low-weight entries may have large CV.','']
     for i,(r,c) in enumerate(zip(runs,contexts),1): lines.append(f'Run {i}: {r.name} | {c.get("kernel")} | {c.get("cpu")} | Build ID: {c.get("build_id")}')
     lines += [''] + context_report(contexts,label,differences,statuses)
-    lines += ['', 'Pairwise similarity:', 'Run A  Run B    Jaccard (%)    Weighted overlap (%)    Top20 overlap']
-    for m in pairs: lines.append(f'{m["run_a"]:5}  {m["run_b"]:5}  {m["jaccard_pct"]:13.6f}  {m["weighted_overlap_pct"]:22.6f}  {m["top20_overlap"]:15}')
-    for metric in ('jaccard_pct','weighted_overlap_pct','top20_overlap'):
-        vals=[m[metric] for m in pairs]; lines.append(f'{metric}: mean={statistics.mean(vals):.6f}, min={min(vals):.6f}, max={max(vals):.6f}')
-    for metric,title in [('weighted_overlap_pct','Weighted overlap matrix (%)'),('jaccard_pct','Jaccard similarity matrix (%)')]:
-        lines += ['',title+':'] + table(['Run',*[f'Run {i+1}' for i in range(len(runs))]],matrix_rows(pairs,len(runs),metric))
+    keys = ('jaccard_pct','weighted_overlap_pct','top20_overlap')
+    lines += ['', 'Pairwise similarity:'] + table(
+        ['Run A','Run B',*[METRIC_LABELS[k] for k in keys]],
+        [[str(m['run_a']),str(m['run_b']),f"{m['jaccard_pct']:.6f}",
+          f"{m['weighted_overlap_pct']:.6f}",str(m['top20_overlap'])] for m in pairs])
+    for metric in keys:
+        vals=[m[metric] for m in pairs]
+        lines.append(f'{METRIC_LABELS[metric]}: mean={statistics.mean(vals):.6f}, min={min(vals):.6f}, max={max(vals):.6f}')
+    for metric in ('weighted_overlap_pct','jaccard_pct'):
+        lines += ['',METRIC_LABELS[metric]+' matrix:'] + table(['Run',*[f'Run {i+1}' for i in range(len(runs))]],matrix_rows(pairs,len(runs),metric))
     def section(title,rows,key):
         lines.extend(['',title])
         if not rows:

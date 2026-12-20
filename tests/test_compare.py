@@ -4,6 +4,8 @@ import importlib.util
 import pathlib
 import re
 import unittest
+import sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"scripts"))
 spec=importlib.util.spec_from_file_location('compare',pathlib.Path(__file__).resolve().parents[1]/'scripts/compare.py')
 c=importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 class CompareTests(unittest.TestCase):
