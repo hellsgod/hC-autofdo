@@ -133,6 +133,9 @@ def merge(run, tool, targets, label, resume):
     for n in selected:
         q = run / 'analysis' / f'perf-stats-{n}.txt'
         lines.append(f'{n}: ' + describe(q.read_text().strip() if q.is_file() else '', n))
+    mix=run/'analysis/game-mix.txt'
+    if 'gaming' in selected and mix.is_file():
+        lines.extend(['Within Gaming',mix.read_text().strip()])
     for n, data in inputs.items():
         lines.extend([f'\nFunction-level analysis: {n} (profile weights)', data[1].rstrip()])
     lines.extend([f'\nFunction-level analysis: {out.name} (profile weights)', report.rstrip()])

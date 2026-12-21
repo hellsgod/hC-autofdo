@@ -19,6 +19,8 @@ Usage: ./autofdo.sh COMMAND [OPTIONS]
 
 Getting started
   tui                            Open Guided profiling (also the interactive default)
+  install-ue5 [--plan]           Review and install the optional Linux benchmark
+  test-ue5                       Test one real Vulkan run without perf
   check [--preset NAME]          Check requirements without recording
   all [--preset NAME]            Record, convert, analyse and merge
   resume RUN                     Continue an interrupted run with its saved settings
@@ -65,6 +67,7 @@ if [[ ${1:-} == multi-compare ]]; then
 fi
 source "$BASE/scripts/workloads.sh"
 source "$BASE/scripts/idle_poll.sh"
+source "$BASE/scripts/gaming.sh"
 ALL_NAMES=(kernel llvm schbench desktop gaming)
 NAMES=()
 PRESET=default
@@ -73,7 +76,7 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID != 0 ]] || die 'Run as normal user.'
 # Wrap only recording workflows; the TUI itself and analysis-only commands stay uninhibited.
 case ${1:-} in
- all|record)
+ all|record|test-ue5)
   if [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
    exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "$@"
   fi;;
@@ -85,6 +88,22 @@ fi
 source "$BASE/defaults.conf"
 [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
 cmd=${1:-help}; shift || :
+if [[ $cmd == _ue5_dir ]]; then
+ printf '%s' "$UE5_DIR"
+ exit 0
+fi
+if [[ $cmd == install-ue5 ]]; then
+ [[ $# == 0 || ( $# == 1 && $1 == --plan ) ]] || die 'Usage: ./autofdo.sh install-ue5 [--plan]'
+ exec python3 -I "$BASE/scripts/install_ue5.py" "$UE5_DIR" "$@"
+fi
+if [[ $cmd == test-ue5 ]]; then
+ [[ $# == 0 ]] || die 'Usage: ./autofdo.sh test-ue5'
+ ue5_validate
+ [[ -f $UE5_DIR/Benchmark.sh ]] || die 'Optional UE5 benchmark missing. Check UE5_DIR or run ./autofdo.sh install-ue5. Xonotic alone is available.'
+ mkdir -p "$BASE/ue5-tests"
+ rm -f -- "$UE5_CACHE"
+ exec python3 -I -u "$BASE/workloads/ue5.py" test "$UE5_DIR" "$UE5_RESOLUTION" "$UE5_CACHE" "$UE5_TIMEOUT" 1 "$BASE/ue5-tests"
+fi
 guided=false
 if [[ $cmd == _guided_check ]]; then guided=true; cmd=check; fi
 requested_preset=; positional=()
@@ -141,6 +160,7 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  fi
  resolve_settings
  select_names
+ game_plan
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
 check_kernel(){
@@ -182,7 +202,17 @@ check(){
   [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'
   if grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; passed "Desktop dataset and required tools"; else passed "Custom desktop script present (dependencies unchecked)"; fi
  fi
- if active gaming; then gaming_workload check; passed "Gaming workload requirements"; fi
+ if active gaming; then
+  if mixed; then
+   echo "Gaming plan: Xonotic ${GAMING_DURATION}s + UE5 $UE5_RUNS runs at $UE5_SIZE $UE5_DISPLAY (~$((UE5_RUNS*120))s, $UE5_WEIGHT% of gaming)"
+   if [[ ! -s ${RUN:-/nonexistent}/perf/perf-ue5.data ]]; then
+    [[ $(ue5_status) == "$UE5_SIZE" ]] || die 'UE5 test needed. Run ./autofdo.sh test-ue5 with the saved settings.'
+   fi
+  else
+   echo "Gaming plan: Xonotic only, ${GAMING_DURATION}s"
+  fi
+  gaming_workload check; passed "Gaming workload requirements"
+ fi
  space "$BASE" "$MIN_FREE_GIB"
  passed "Run directory has at least $MIN_FREE_GIB GiB free"
  echo 'Preflight passed (privileged branch-stack test runs before recording).'
@@ -194,11 +224,12 @@ new_run(){
  mkdir "$RUN"/{perf,profiles,analysis,logs}
  # Store resolved values rather than re-evaluating the current preset later.
  local k
- for k in DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS DISABLE_IDLE_POLLING; do
+ for k in GAMING_PLAN GAMING_MODE UE5_DISPLAY UE5_TEST_FPS UE5_DIR UE5_RUNS UE5_WEIGHT UE5_SIZE UE5_RESOLUTION UE5_TIMEOUT PERIOD_UE5 DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS DISABLE_IDLE_POLLING; do
   printf '%s=%q\n' "$k" "${!k}"
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
+ if mixed; then cp -- "$BASE/workloads/ue5.py" "$RUN/ue5.py"; fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
  { echo "hC AutoFDO v$VERSION"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  if [[ $cmd == all && -n ${HC_TUI_RESULT:-} ]]; then
@@ -227,7 +258,7 @@ fi
 pending=()
 if [[ $cmd == resume ]]; then
  for n in "${NAMES[@]}"; do
-  if [[ ! -s $RUN/perf/perf-$n.data ]]; then pending+=("$n"); fi
+  if needs_record "$n"; then pending+=("$n"); fi
  done
  if (( ${#pending[@]} )) && [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
   exec 9>&-
@@ -267,7 +298,7 @@ stats_one(){
 }
 record_one(){
  local n=$1
- [[ ! -e $RUN/perf/perf-$n.data ]] || die 'Recording already exists; use a new run for replacement'
+ needs_record "$n" || die 'Recording already exists; use a new run for replacement'
  if [[ $n == desktop ]]; then
   python3 "$BASE/scripts/desktop_context.py" "$RUN" before "${WORKDIR:-$HOME/.local/share/hc-desktop-workload}" || echo 'WARNING: Desktop context unavailable'
  fi
@@ -275,7 +306,12 @@ record_one(){
  poll_prepare "$n"
  local started= ended=
  read -r started _ < /proc/uptime || started=
- record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"
+ if [[ ! -s $RUN/perf/perf-$n.data ]]; then
+  record_workload "$n" 2>&1 | tee "$RUN/logs/record-$n.log"
+ fi
+ if [[ $n == gaming ]] && mixed && [[ ! -s $RUN/perf/perf-ue5.data ]]; then
+  record_ue5 2>&1 | tee -a "$RUN/logs/record-ue5.log"
+ fi
  read -r ended _ < /proc/uptime || ended=
  poll_restore || die "POLL restoration failed. Check logs/poll-$n.txt"
  if [[ -n $started && -n $ended ]]; then
@@ -284,9 +320,9 @@ record_one(){
  if [[ $n == desktop ]]; then
   python3 "$BASE/scripts/desktop_context.py" "$RUN" after || echo 'WARNING: Desktop counters unavailable'
  fi
- stats_one "$n"
+ if [[ $n == gaming ]]; then gaming_stats; else stats_one "$n"; fi
 }
-convert_one(){ local n=$1; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$n.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$n.afdo.partial ]]; mv "$RUN/profiles/$n.afdo.partial" "$RUN/profiles/$n.afdo"; }
+convert_one(){ local n=$1 dest=${2:-$1}; [[ -s $RUN/perf/perf-$n.data ]] || die "Missing recording $n"; local bid; bid=$(id_file "$RUN/vmlinux.unstripped"); perf buildid-list -i "$RUN/perf/perf-$n.data" > "$RUN/logs/buildid-$n.txt" 2> >(tee "$RUN/logs/buildid-$n.stderr" >&2); grep -iE "^$bid[[:space:]]" "$RUN/logs/buildid-$n.txt" >/dev/null || die "Recording $n lacks matching build ID"; "$LLVM_DIR/bin/llvm-profgen" --kernel --binary="$RUN/vmlinux.unstripped" --perfdata="$RUN/perf/perf-$n.data" --output="$RUN/profiles/$dest.afdo.partial" --format=extbinary --show-detailed-warning --time-profgen 2>&1 | tee "$RUN/logs/convert-$n.log"; [[ -s $RUN/profiles/$dest.afdo.partial ]]; mv "$RUN/profiles/$dest.afdo.partial" "$RUN/profiles/$dest.afdo"; }
 analysis(){
  python3 "$BASE/scripts/merge.py" "$cmd" "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$@"
 }
@@ -323,13 +359,24 @@ fi
 case $cmd in
  all|resume|convert)
   for n in "${NAMES[@]}"; do
+   if [[ $n == gaming ]] && mixed; then
+    for game in xonotic ue5; do
+     raw=$game; if [[ $game == xonotic ]]; then raw=gaming; fi
+     if [[ $cmd != resume || ! -s $RUN/profiles/$game.afdo || $RUN/perf/perf-$raw.data -nt $RUN/profiles/$game.afdo ]]; then
+      convert_one "$raw" "$game"
+     fi
+    done
+    python3 "$BASE/scripts/game_mix.py" merge "$RUN" "$LLVM_DIR/bin/llvm-profdata" "$UE5_WEIGHT"
+    if [[ $cmd != convert ]]; then gaming_stats; fi
+    continue
+   fi
    if [[ $cmd != resume || ! -s $RUN/profiles/$n.afdo || $RUN/perf/perf-$n.data -nt $RUN/profiles/$n.afdo ]]; then
     convert_one "$n"
    fi
    if [[ $cmd != convert && ( ! -s $RUN/analysis/perf-stats-$n.txt || $RUN/perf/perf-$n.data -nt $RUN/analysis/perf-stats-$n.txt ) ]]; then stats_one "$n"; fi
   done;;
  analyze)
-  for n in "${NAMES[@]}"; do stats_one "$n"; done
+  for n in "${NAMES[@]}"; do if [[ $n == gaming ]]; then gaming_stats; else stats_one "$n"; fi; done
   analysis "${NAMES[@]}";;
  profile-stats) analysis;;
 esac

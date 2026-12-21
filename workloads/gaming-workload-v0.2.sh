@@ -3,7 +3,7 @@
 # Copyright (C) 2026 hellsgod
 set -Eeuo pipefail
 
-VERSION=0.2
+VERSION=0.2.1
  die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 CONFIG_FILE=${GAMING_CONFIG:-$SCRIPT_DIR/gaming.conf}
@@ -63,7 +63,7 @@ GAMING_CONFIG selects an alternative trusted Bash config file.
 Settings (defaults):
   DURATION=1800                  Total runtime in seconds
   XONOTIC_RESOLUTION=720p        720p|1080p|1440p|2160p|native|WIDTHxHEIGHT
-  XONOTIC_FPS=60                  Frame rate cap
+  XONOTIC_FPS=60                  Frame rate cap (0 for unlimited)
   XONOTIC_FULLSCREEN=1           Fullscreen (0 or 1)
   XONOTIC_QUALITY=normal          omg|low|med|normal|high|ultra|ultimate
   XONOTIC_BOTS=8                  Bot count
@@ -83,7 +83,8 @@ check() {
         command -v "$cmd" >/dev/null || die "Missing command: $cmd"
     done
     [[ -n ${WAYLAND_DISPLAY:-} && -n ${XDG_RUNTIME_DIR:-} ]] || die 'A Wayland session is required'
-    for var in DURATION XONOTIC_WIDTH XONOTIC_HEIGHT XONOTIC_FPS XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY; do
+    [[ $XONOTIC_FPS == 0 ]] || positive XONOTIC_FPS "$XONOTIC_FPS"
+    for var in DURATION XONOTIC_WIDTH XONOTIC_HEIGHT XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY; do
         positive "$var" "${!var}"
     done
     for var in XONOTIC_FULLSCREEN XONOTIC_DESKTOPFULLSCREEN; do

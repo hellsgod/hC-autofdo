@@ -45,11 +45,11 @@ Performance depends on the kernel, hardware and workload. To check whether it he
 |---|---|---|
 | Everyday desktop use and multitasking | **Balanced** | Desktop activity and a scheduler exercise |
 | Mostly desktop applications | Interactive | Same activities with more weight on desktop use |
-| Games and desktop applications | Gaming | Balanced activities plus automated Xonotic gameplay |
+| Games and desktop applications | Gaming | Balanced activities plus Xonotic and optional UE5 |
 | Compiling large software projects | Development | Kernel and LLVM builds plus desktop and scheduler activity |
 | Building both development and everyday kernels | Development Release | One development recording session producing two profiles |
 
-Balanced and Interactive schedule about 35 minutes of activity by default. Gaming schedules about 65 minutes. Development adds two builds of variable duration. Allow extra time for finishing a desktop cycle and processing the recordings. The [weight table](#presets-both-modes) explains the final mix. A 70% desktop weight does not mean that the desktop runs for 70% of the session.
+Balanced and Interactive schedule about 35 minutes of activity by default. Gaming schedules about 55 minutes. Development adds two builds of variable duration. Allow extra time for finishing a desktop cycle and processing the recordings. The [weight table](#presets-both-modes) explains the final mix. A 70% desktop weight does not mean that the desktop runs for 70% of the session.
 
 ### Can I use it?
 
@@ -579,7 +579,7 @@ SCROLL_TARGET_SMARTGIT="50:30"
 
 ### Gaming workload
 
-The gaming workload runs Xonotic SDL in a temporary user directory with local bot matches, automatic spectating and map rotation. It targets basic gaming-related kernel activity, not FPS benchmarking or comprehensive coverage of modern Vulkan/Proton games. No performance gain is guaranteed. It requires hardware-accelerated OpenGL and a working Wayland session. Install Xonotic only if gaming is enabled:
+The **Gaming** preset includes schbench, the desktop workload and about 20 minutes of gameplay. Prepare the [desktop dataset](#desktop-workload) first. Keep your Wayland session unlocked. Xonotic SDL requires hardware-accelerated OpenGL and runs local bot matches with automatic spectating and map rotation in a temporary user directory.
 
 ```bash
 sudo pacman -S --needed xonotic
@@ -587,18 +587,63 @@ sudo pacman -S --needed xonotic
 ./autofdo.sh all --preset gaming
 ```
 
-Prepare the desktop dataset first as for balanced. The default recording budget is approximately 64.5 minutes (30 gaming, 30 desktop, 4.5 schbench), excluding setup and analysis. The session must remain unlocked and unattended. Gaming settings are read from the main `config.conf` and snapshotted with the workload script. No separate gaming configuration is needed in integrated mode.
+#### Optional UE5 installation and compatibility test
+
+**Xonotic works on its own.** To add [UE5 Benchmark by Morgan Robertson](https://ue5benchmark.musicgen.net/), install `vulkaninfo` (Arch package `vulkan-tools`). In **Guided profiling → Gaming**, continue past the readiness screen and select **Download and install UE5 Benchmark (optional)**. Review the source, size and destination, then type `y` to proceed. A separate prompt offers the compatibility test. You can also run these steps from the terminal.
+
+```bash
+./autofdo.sh install-ue5 --plan  # local preview only
+./autofdo.sh install-ue5         # asks before contacting the publisher
+./autofdo.sh test-ue5
+./autofdo.sh check --preset gaming
+```
+
+The installer identifies Vulkan hardware before confirmation. If only integrated graphics are visible, it warns that UE5 may run slowly. You can proceed or use Xonotic alone. After confirmation, the installer checks free space and requests the [official Linux ZIP](https://musicgen.net/start/UE5Benchmark-Linux.zip) directly from the publisher. Allow about 1.19 GiB to download, 1.33 GiB installed and 2.65 GiB free during installation. No sudo is needed. Checks and profiling never download the benchmark. hC-AutoFDO does not bundle the binary or its assets. See the [upstream repository](https://github.com/flyingllama87/UE5-Benchmark) and the installed `CREDITS.txt` for attribution and licensing.
+
+The installer verifies the size and SHA256 digest of the ZIP checked for this hC-AutoFDO release. This digest was calculated by the project. If the upstream archive changes, automatic installation stops. Review the upstream release before using a new archive. Download progress shows the average speed of this transfer in MiB/s and an estimated time remaining. If interrupted, repeat the same installation command or menu action. A hidden `.hc-ue5-*.zip.partial` file beside the destination stores progress. If the server ignores the range request, the download restarts. An invalid range stops the transfer. The full archive must pass the checksum check before extraction. Successful installation and checksum failure both remove the partial file.
+
+New installs use `benchmarks/UE5Benchmark-Linux` inside the project. Keep this directory and `ue5-tests/` across upgrades. The previous location `$HOME/gaming-workload/UE5Benchmark-Linux` is detected when it contains `Benchmark.sh` and the new location is absent. Override either location with an absolute `UE5_DIR` in `config.conf`. For an existing installation, point it at the directory containing the trusted executable `Benchmark.sh` and go directly to **Test UE5 compatibility**. For a fresh install, the target directory must not already exist.
+
+The test launches one full Vulkan benchmark as your desktop user without perf or sudo. Allow about two extra minutes. The helper checks the requested resolution, renderer, positive FPS and the per-frame CSV against the reported mean. It stops the benchmark after the first valid result pair to avoid repeated writes. A crash, timeout or invalid output fails the test. Even a slow run can pass the technical check. FPS are evaluated when the results arrive. No live FPS monitor or MangoHud is required. See `ue5-tests/test-*/` for logs and results. Avoid running another copy at the same time.
+
+| GAMING_MODE | What happens on a new Gaming run |
+|---|---|
+| `auto` (default) | 20 minutes of Xonotic alone if the test is missing, invalid or below 15 FPS. With a valid result of at least 15 FPS, use 10 minutes of Xonotic and five UE5 passes. |
+| `xonotic` | Always use Xonotic alone. |
+| `mixed` | Require a valid test before recording. Include UE5 even below 15 FPS. |
+
+**Reading the recommendation.** Below 15 FPS, Xonotic is recommended. From 15 to under 30 FPS, expect a limited frame rate. At 30 FPS or more, UE5 is recommended. These thresholds guide workload selection. They do not predict kernel performance or AutoFDO profile quality. Resume preserves the saved workload plan.
+
+**Display mode.** `UE5_RESOLUTION=native` uses the desktop resolution in fullscreen. An explicit size such as `UE5_RESOLUTION=1280x720` uses a window for both the test and profiling. The helper checks the resolution reported by UE5. Earlier tests were fullscreen, so repeat the test when switching to a fixed window size. To resume an older fullscreen recording, use a matching fullscreen test.
+
+**Test once per setup.** Reboots, kernel changes (including a switch to a profiling kernel) and new desktop sessions keep the result valid when the graphics setup stays the same. After upgrading from v2.2.0, run the test once to create the new `ue5-tests/ready.json`. Keep this directory when upgrading in place. You can repeat the test manually at any time.
+
+Before recording, hC-AutoFDO checks the resolved resolution, GPU selection settings and a fingerprint of all visible hardware Vulkan devices and their reported drivers via `vulkaninfo --summary`. Enumeration order is ignored. Changing a secondary GPU or its driver may also require a new test. The benchmark path and the sizes and modification times of the launcher, engine and packaged assets are checked too. If these checks fail, auto mode selects Xonotic alone for new runs. Xonotic alone works without `vulkaninfo`.
+
+A successful test cannot guarantee future stability. If UE5 fails while recording, the session stops and preserves the completed Xonotic recording. Fix the cause, repeat `./autofdo.sh test-ue5` with the saved settings and run `./autofdo.sh resume runs/RUN`. The entire UE5 portion is repeated. To switch to Xonotic alone, start a new run.
+
+The two games have separate perf recordings and quality counters. In mixed mode, `profiles/xonotic.afdo` and `profiles/ue5.afdo` contribute equally by default to `profiles/gaming.afdo`. Check the actual percentages in `analysis/game-mix.txt`. The final profile targets 30% Xonotic, 30% UE5, 25% desktop and 15% schbench. With Xonotic alone, its target is 60%. These are relative profile weights. The preset makes no prediction about FPS improvements.
+
+#### Gaming settings in config.conf
+
+Existing settings override defaults. Review old duration, FPS and match settings when upgrading. The mixed plan uses its own Xonotic duration. Settings are saved with the run.
 
 | Setting | Default |
 |---|---|
-| `GAMING_DURATION` | 1800 seconds |
-| `PERIOD_GAMING` | 100009 |
+| `GAMING_DURATION` | 1200 seconds for Xonotic alone |
+| `XONOTIC_MIX_SECONDS` | 600 seconds with UE5 |
+| `UE5_DIR` | `$BASE/benchmarks/UE5Benchmark-Linux` (also detects previous location) |
+| `UE5_RESOLUTION` | native fullscreen via KDE kscreen-doctor or WIDTHxHEIGHT windowed |
+| `UE5_TIMEOUT` | 240 seconds per pass |
+| `UE5_RUNS` | 5 recorded passes |
+| `UE5_WEIGHT` | 50% of gaming in mixed mode (1–99) |
+| `PERIOD_GAMING`, `PERIOD_UE5` | 100009 each |
 | `XONOTIC_RESOLUTION` | 720p (also 1080p, 1440p, 2160p, native or WIDTHxHEIGHT) |
 | `XONOTIC_FULLSCREEN` | 1 (required for native) |
-| `XONOTIC_FPS` | 60 |
+| `XONOTIC_FPS` | 0 (uncapped) |
 | `XONOTIC_QUALITY` | normal (omg, low, med, normal, high, ultra, ultimate) |
 | `XONOTIC_BOTS` | 8 |
-| `XONOTIC_MATCH_MINUTES` | 5 |
+| `XONOTIC_MATCH_MINUTES` | 3 |
 | `XONOTIC_SPECTATE_DELAY` | 10 seconds |
 | `XONOTIC_MAPS` | afterslime darkzone glowplant stormkeep warfare xoylent |
 
@@ -745,10 +790,10 @@ Important settings:
 | `LLVM_BENCH_DIR` | Separate LLVM benchmark installation. |
 | `PERF_EVENT`, `PERF_EVENT_OPTION` | Automatic or manual PMU event selection. |
 | `SCHBENCH_ARGS` | Automatic or manual schbench arguments. |
-| `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING` | Sampling periods for each workload. |
+| `PERIOD_KERNEL`, `PERIOD_LLVM`, `PERIOD_SCHBENCH`, `PERIOD_DESKTOP`, `PERIOD_GAMING`, `PERIOD_UE5` | Sampling periods for each workload. |
 | `DISABLE_IDLE_POLLING` | Temporarily disable CPUidle POLL for new recordings (default `true`). Set `false` to preserve your current settings. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
-| `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (both default to 1800). |
+| `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (1800 for desktop, 1200 for Xonotic alone). |
 | `DESKTOP_KWIN_MODE` | Reuse the KWin script (`persistent`, default) or load it per action (`legacy`). |
 | `DESKTOP_INPUT_BACKEND` | Choose `auto`, `socket` or `cli` for desktop mouse input. |
 | `SCROLL_TARGET_*` | Per-application pointer targets; see [Targeted desktop input](#targeted-desktop-input). |

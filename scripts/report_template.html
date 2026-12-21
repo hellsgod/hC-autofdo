@@ -326,8 +326,17 @@ function learn(){
   };
   input.oninput();
 }
-const names=new Map([['schbench','Scheduler exercise'],['desktop','Desktop'],['kernel','Kernel build'],['llvm','LLVM build'],['gaming','Gaming']]);
+const names=new Map([['schbench','Scheduler exercise'],['desktop','Desktop'],['kernel','Kernel build'],['llvm','LLVM build'],['gaming','Gaming'],['xonotic','Xonotic'],['ue5','UE5 Vulkan']]);
 function quality(p,c,compact=false){
+  if(c.GAMING_PLAN){
+    el('h3',c.GAMING_PLAN==='mixed'?'Gaming · Xonotic + UE5':'Gaming · Xonotic only',p);
+    el('p','Xonotic · '+c.GAMING_DURATION+' s · '+(String(c.XONOTIC_FPS)==='0'?'uncapped':c.XONOTIC_FPS+' FPS cap')+' · '+c.XONOTIC_QUALITY,p);
+    if(c.UE5_TEST_FPS)el('p','UE5 compatibility test · '+Number(c.UE5_TEST_FPS).toFixed(2)+' FPS · '+c.UE5_DISPLAY+' · '+(Number(c.UE5_TEST_FPS)<15?'Xonotic recommended':Number(c.UE5_TEST_FPS)<30?'Limited frame rate':'UE5 recommended'),p,'muted');
+    if(c.GAMING_PLAN==='mixed'){
+      el('p','UE5 · '+c.UE5_RUNS+' passes · '+c.UE5_SIZE+' '+(c.UE5_DISPLAY||'fullscreen')+' · sampling period '+c.PERIOD_UE5,p);
+      if(c.game_mix)el('p','Within Gaming · '+c.game_mix.split('\n').join(' · '),p,'muted');
+    }
+  }
   const items=c.quality_checks||[];
   const worst=items.reduce((a,b)=>a.rank>=b.rank?a:b,{rank:-1,status:'Insufficient data',tone:'unknown'});
   const state=worst.status,tone=worst.tone;

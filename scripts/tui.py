@@ -298,16 +298,47 @@ class UI:
                   'Check stopped. Later requirements are unverified.\n'+guided.advice(log))
             if plan: info+='\nKernel image  '+plan['image']
             info+='\nCommand  ./autofdo.sh check --preset '+preset
+            ue5_dir=None
+            if preset=='gaming':
+                result=subprocess.run(['./autofdo.sh','_ue5_dir'],cwd=BASE,capture_output=True,text=True)
+                if result.returncode==0 and result.stdout:
+                    ue5_dir=Path(result.stdout)
+                    if not (ue5_dir/'Benchmark.sh').is_file():
+                        info+='\nUE5  Not installed (optional)  '+str(ue5_dir)
+                        if ue5_dir.exists():
+                            info+='\nDestination exists. Check UE5_DIR in Open configuration.'
+                    else:
+                        info+='\nUE5  Installed  '+str(ue5_dir)
+                        assessment=next((x for x in log.splitlines() if x.startswith('UE5 test: ')),None)
+                        if assessment:
+                            info+='\n'+assessment
+                        elif 'No successful UE5 test' in log:
+                            info+='\nOptional compatibility test pending.'
+                        elif 'Repeat test-ue5' in log or 'Display mode changed' in log:
+                            info+='\nRepeat the UE5 test for the new setup.'
             if not self.message(title,info+'\n\n'+log,True): return
             actions=[]
             if ok and not check_only: actions.append(('Review and start profiling','review'))
+            if ue5_dir is not None:
+                if (ue5_dir/'Benchmark.sh').is_file():
+                    actions.append(('Test UE5 compatibility (one real run, no perf)','ue5'))
+                elif not os.path.lexists(ue5_dir):
+                    actions.append(('Download and install UE5 Benchmark (optional)','install-ue5'))
             if not ok and plan and plan['weights'][3] and Path(plan['script']).is_file():
                 actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
             actions.extend([('Open configuration','config'),('Run system check again','repeat'),('Back','back')])
             if check_only and ok: actions.insert(0,('Done','back'))
             choice=self.menu(title,actions)
             if choice in (None,'back'): return
-            if choice=='prepare':
+            if choice=='install-ue5':
+                # The installer shows the source, sizes and destination and asks before fetching.
+                if not self.execute(['install-ue5'],approved=True):
+                    continue
+                choice='ue5'
+            if choice=='ue5':
+                if self.confirm('Test UE5 compatibility','One Vulkan run (about 2 minutes). Native uses fullscreen, a fixed resolution opens a window. Slow hardware may appear frozen. No perf or sudo. Requires vulkaninfo. The test replaces the previous result. Auto uses Xonotic alone if the test fails or averages below 15 FPS.'):
+                    self.execute(['test-ue5'],approved=True)
+            elif choice=='prepare':
                 self.execute(['bash',plan['script'],'prepare-all'],external=True)
             elif choice=='config': self.configure()
             elif choice=='review':

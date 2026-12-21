@@ -44,6 +44,14 @@ def run_data(run):
         label = path.stem.removeprefix('profile-stats-')
         counts = load(run, label)
         ctx = context(run, label)
+        if ctx.get('GAMING_PLAN')=='mixed':
+            mix=run/'analysis/game-mix.txt'
+            if mix.is_file():
+                ctx['game_mix']=mix.read_text().strip()
+            for game in ('xonotic','ue5'):
+                q=run/'analysis'/f'perf-stats-{game}.txt'
+                ctx['recording_quality'][game]=q.read_text() if q.exists() else None
+            ctx['recording_quality'].pop('gaming',None)
         total = sum(counts.values())
         verified={}
         sub = subsystem_comparison(run,run,label,label,counts,counts,ctx,ctx,verified=verified)

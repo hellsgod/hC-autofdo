@@ -19,14 +19,24 @@
 # GENERATE_HTML_REPORT=false
 
 # Gaming workload (enabled by gaming preset)
-# GAMING_DURATION=1800
+# GAMING_MODE=auto # auto, xonotic or mixed. Run ./autofdo.sh test-ue5 to enable UE5.
+# GAMING_DURATION=1200 # Xonotic alone
+# XONOTIC_MIX_SECONDS=600 # Xonotic with UE5
+# UE5 needs vulkan-tools. A successful test persists across reboots and kernel changes.
+# UE5_DIR="$BASE/benchmarks/UE5Benchmark-Linux" # optional override for installation and testing
+# Auto includes UE5 after a valid test at 15 FPS or more. Mixed accepts slower valid tests.
+# UE5_RESOLUTION=native # fullscreen or use 1280x720 for a window
+# UE5_RUNS=5
+# UE5_TIMEOUT=240
+# UE5_WEIGHT=50 # percent within gaming
+# PERIOD_UE5=100009
 # PERIOD_GAMING=100009
 # XONOTIC_RESOLUTION=720p
 # XONOTIC_FULLSCREEN=1
-# XONOTIC_FPS=60
+# XONOTIC_FPS=0
 # XONOTIC_QUALITY=normal
 # XONOTIC_BOTS=8
-# XONOTIC_MATCH_MINUTES=5
+# XONOTIC_MATCH_MINUTES=3
 # XONOTIC_SPECTATE_DELAY=10
 # XONOTIC_MAPS="afterslime darkzone glowplant stormkeep warfare xoylent"
 

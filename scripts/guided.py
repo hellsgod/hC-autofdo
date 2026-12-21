@@ -11,7 +11,7 @@ from recording_quality import assess, describe, POLICY
 CHOICES = {
     'balanced': 'Balanced (recommended)  | Everyday use and multitasking',
     'interactive': 'Interactive             | More weight on desktop applications',
-    'gaming': 'Gaming                  | Xonotic plus everyday desktop use',
+    'gaming': 'Gaming                  | Xonotic, optional UE5 and desktop',
     'development': 'Development             | Compile the kernel and LLVM',
     'development-release': 'Development Release     | Development and Balanced in one run',
 }
@@ -49,6 +49,12 @@ def check(base, preset):
         return None, False, proc.stdout.strip() or 'Check failed before configuration was loaded.'
     keys = ('script','desktop','gaming','args','html','subsystems','second','image')
     plan = dict(zip(keys, fields[:6]+fields[11:13]))
+    gaming_line = next((line for line in fields[-1].splitlines() if line.startswith('Gaming plan: ')), '')
+    plan['ue5_note']=next((line for line in prefix.splitlines() if line.startswith('UE5 test: ')), '')
+    plan['games'] = gaming_line.removeprefix('Gaming plan: ')
+    extra = re.search(r'~([0-9]+)s',gaming_line)
+    if extra and plan['gaming'].isdigit():
+        plan['gaming']=str(int(plan['gaming'])+int(extra[1]))
     plan['disable_poll'] = fields[18]=='true'
     plan['history_root'] = Path(base)/'runs'
     plan['settings'] = dict(zip(('KERNEL_VARIANT','KERNEL_ROOT','BUILD_ROOT','LLVM_DIR','TC_BUILD_DIR'),fields[13:18]))
@@ -99,7 +105,11 @@ def review(preset, plan):
     match=re.search(r'(?:^|\s)-r\s*(\d+)(?:\s|$)',plan['args'])
     durations=[None,None,match[1] if match else None,plan['desktop'],plan['gaming']]
     lines.append('\nActivity                 Target weight     Planned duration')
+    if plan.get('games'):
+        lines.insert(2,plan['games'])
     for name,label,w,d in zip(NAMES,LABELS,weights,durations):
+        if name=='gaming' and 'UE5' in plan.get('games',''):
+            label='Gaming (Xonotic + UE5)'
         if not w:
             continue
         if name in history:
@@ -135,7 +145,9 @@ def review(preset, plan):
     if not weights[3]:
         lines.pop()
     if weights[4]:
-        lines.append('Xonotic will start automatically.')
+        if plan.get('ue5_note'):
+            lines.append(plan['ue5_note'])
+        lines.append('Games will launch automatically. UE5 time is approximate.' if 'UE5' in plan.get('games','') else 'Xonotic will start automatically.')
     return '\n'.join(lines)
 
 def present(path):

@@ -51,7 +51,7 @@ def context(run, label):
     path = run / 'config.conf'
     if path.exists():
         for line in path.read_text().splitlines():
-            m = re.fullmatch(r'([A-Z_]+)=(.*)', line)
+            m = re.fullmatch(r'([A-Z_][A-Z_0-9]*)=(.*)', line)
             if m:
                 try:
                     vals = shlex.split(m[2]); cfg[m[1]] = ' '.join(vals)
@@ -69,6 +69,12 @@ def context(run, label):
     if 'schbench' in active: keys += ['SCHBENCH_ARGS']
     if 'desktop' in active: keys += sorted(k for k in cfg if k.startswith('DESKTOP_') and k != 'DESKTOP_SCRIPT')
     if 'gaming' in active: keys += sorted(k for k in cfg if k.startswith('XONOTIC_') or k == 'GAMING_DURATION')
+    if 'gaming' in active and 'GAMING_PLAN' in cfg:
+        keys.append('GAMING_PLAN')
+        if cfg.get('UE5_TEST_FPS'):
+            keys.extend(['UE5_TEST_FPS','UE5_DISPLAY'])
+        if cfg['GAMING_PLAN']=='mixed':
+            keys.extend(['UE5_SIZE','UE5_RUNS','UE5_WEIGHT','PERIOD_UE5'])
     result = {k: cfg.get(k) for k in keys}
     if 'desktop' in active:
         for phase in ('before', 'after'):
@@ -134,6 +140,12 @@ def applicable(ctx, label, key):
     active = {INDIVIDUAL[label]} if label in INDIVIDUAL else set(weights) if weights else set(WORKLOADS)
     if key in ('configured_weights', 'merge_weights'):
         return label not in INDIVIDUAL
+    if key in ('UE5_TEST_FPS','UE5_DISPLAY'):
+        return 'gaming' in active and bool(ctx.get('UE5_TEST_FPS') or ctx.get('GAMING_PLAN')=='mixed')
+    if key.startswith('UE5_') or key=='PERIOD_UE5':
+        return 'gaming' in active and ctx.get('GAMING_PLAN')=='mixed'
+    if key=='GAMING_PLAN':
+        return 'gaming' in active
     if key.startswith('PERIOD_'):
         return key[7:].lower() in active
     if key == 'SCHBENCH_ARGS':

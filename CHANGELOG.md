@@ -1,3 +1,29 @@
+## v2.2.3 – Gaming recommendations and resumable downloads
+
+- Use fullscreen at native resolution and a window for fixed sizes. Validate and record the display mode with the test and the profile.
+- Recommend Xonotic below 15 FPS, flag limited performance below 30 FPS and retain the explicit mixed option after a successful test.
+- Warn about integrated graphics before download confirmation. Show download speed and ETA, resume partial downloads and verify the complete archive.
+- Explain unsuccessful UE5 tests, show recommendations in Guided profiling and include test FPS in the HTML report.
+
+## v2.2.2 – Optional UE5 installer
+
+- Offer a confirmed direct download from Guided profiling or `install-ue5`. Preview details offline with `install-ue5 --plan`.
+- Check Vulkan availability, free space, download size and the pinned ZIP digest before installing into a new directory. Offer the benchmark test separately.
+- Detect the previous installation path and keep explicit UE5_DIR settings. Xonotic remains available without UE5.
+
+## v2.2.1 – Persistent UE5 compatibility checks
+
+- Reuse a successful test across reboots, kernel switches and desktop sessions.
+- Verify Vulkan hardware and drivers before recording. Check GPU selection, resolution and benchmark files and explain which setting changed.
+- Install vulkan-tools for UE5 and repeat the test once when upgrading from v2.2.0. Interrupted v2.2.0 recordings can resume after this test.
+
+## v2.2.0 – Optional UE5 gaming workload
+
+- Test a real Vulkan run from Guided profiling or with `test-ue5`. Auto mode uses Xonotic alone until the test passes.
+- Budget about 20 minutes for gaming. Allow uncapped Xonotic and rotate maps every three minutes by default.
+- Record both games separately, validate benchmark results, preserve completed Xonotic data on retry and normalise the two profiles before the final merge.
+- Show the selected plan, component weights and recording quality. Keep existing run snapshots usable.
+
 ## v2.1.0 – CPU idle polling during recording
 
 - Temporarily disable POLL by default for new runs. Set `DISABLE_IDLE_POLLING=false` to leave idle states unchanged.
