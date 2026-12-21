@@ -5,6 +5,34 @@ UE5_SIZE=
 UE5_DISPLAY=fullscreen
 UE5_TEST_FPS=
 UE5_CACHE="$BASE/ue5-tests/ready.json"
+install_xonotic(){
+ local answer
+ if command -v xonotic-sdl >/dev/null; then
+  echo "Xonotic SDL already available at $(command -v xonotic-sdl). No changes made."
+  return 0
+ fi
+ command -v pacman >/dev/null || die 'pacman unavailable. Install Xonotic manually and make xonotic-sdl available in PATH.'
+ command -v sudo >/dev/null || die 'sudo unavailable. Ask an administrator to install Xonotic with pacman.'
+ cat <<'NOTICE'
+Install Xonotic (required for Gaming)
+
+  Package          xonotic and required dependencies
+  Installation     System-wide via pacman
+  Privileges       sudo for this installation only
+  Command          sudo pacman -S --needed xonotic
+
+Review the package list and size in pacman before accepting.
+NOTICE
+ if ! read -r -p 'Continue to pacman? [y/N] ' answer || [[ ${answer,,} != y && ${answer,,} != yes ]]; then
+  echo 'Cancelled. No package command was run.'
+  return 1
+ fi
+ sudo pacman -S --needed xonotic || die 'Xonotic installation cancelled or failed. Review the pacman output above.'
+ command -v xonotic-sdl >/dev/null || die 'xonotic-sdl is still missing. Check PATH and the installed xonotic package.'
+ echo "Xonotic SDL ready at $(command -v xonotic-sdl)."
+ echo 'Check the gaming preset with ./autofdo.sh check --preset gaming'
+}
+
 ue5_validate(){
  [[ $UE5_TIMEOUT =~ ^[1-9][0-9]{0,3}$ && $UE5_RUNS =~ ^[1-9][0-9]?$ && $PERIOD_UE5 =~ ^[1-9][0-9]{0,8}$ && $UE5_WEIGHT =~ ^[1-9][0-9]?$ ]] || die "Invalid UE5 timeout, runs, period or weight (1-99%)"
  [[ $UE5_DIR == /* ]] || die 'Set UE5_DIR to an absolute path'

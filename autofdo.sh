@@ -19,6 +19,10 @@ Usage: ./autofdo.sh COMMAND [OPTIONS]
 
 Getting started
   tui                            Open Guided profiling (also the interactive default)
+  dependencies [--preset NAME]   List missing packages and manual setup steps
+  install-deps [--preset NAME] [PACKAGE ...]
+                                 Review and install missing repository packages
+  install-xonotic               Offer system-wide installation via pacman
   install-ue5 [--plan]           Review and install the optional Linux benchmark
   test-ue5                       Test one real Vulkan run without perf
   check [--preset NAME]          Check requirements without recording
@@ -75,8 +79,9 @@ RELEASE_BALANCED_WEIGHTS=
 die(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID != 0 ]] || die 'Run as normal user.'
 # Wrap only recording workflows; the TUI itself and analysis-only commands stay uninhibited.
+original_args=("$@")
 case ${1:-} in
- all|record|test-ue5)
+ test-ue5)
   if [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
    exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "$@"
   fi;;
@@ -84,6 +89,12 @@ esac
 if [[ ${1:-} != _preset_weights ]]; then
  mkdir -p "$BASE/runs"
  exec 9>"$BASE/.lock"; flock -n 9 || die 'Another run is active.'
+fi
+# Installation is independent of the profiling kernel and local workload settings.
+if [[ ${1:-} == install-xonotic ]]; then
+ [[ $# == 1 ]] || die 'Usage: ./autofdo.sh install-xonotic'
+ install_xonotic
+ exit 0
 fi
 source "$BASE/defaults.conf"
 [[ ! -f $BASE/config.conf ]] || source "$BASE/config.conf"
@@ -153,6 +164,22 @@ if [[ $cmd == _preset_weights ]]; then
  done
  exit
 fi
+# The package inventory must also work before booting the profiling kernel.
+if [[ $cmd == dependencies || $cmd == _dependencies || $cmd == install-deps ]]; then
+ [[ $cmd == install-deps || $# == 0 ]] || die 'Use dependencies [--preset NAME]'
+ apply_preset "${requested_preset:-balanced}"
+ select_names
+ HC_WORKLOADS="${NAMES[*]}"
+ HC_SESSION_ERROR=
+ if active desktop; then
+  HC_SESSION_ERROR=$(desktop_session_check 2>&1) || :
+ fi
+ export HC_WORKLOADS HC_SESSION_ERROR PRESET VMLINUX LLVM_DIR KERNEL_ROOT KERNEL_VARIANT TC_BUILD_DIR
+ export GENERATE_SUBSYSTEM_STATS DESKTOP_SCRIPT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_SMARTGIT
+ export DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA
+ export DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL GAMING_MODE UE5_DIR UE5_RESOLUTION
+ exec python3 -I "$BASE/scripts/dependencies.py" "$cmd" "$@"
+fi
 if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  apply_preset "${requested_preset:-balanced}"
  if [[ $PRESET == development-release ]]; then
@@ -160,6 +187,11 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  fi
  resolve_settings
  select_names
+ if active desktop; then desktop_session_check; fi
+ if [[ $cmd != check && ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
+  exec 9>&-
+  exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "${original_args[@]}"
+ fi
  game_plan
 elif [[ -n $requested_preset && $cmd != merge ]]; then die 'Preset override only for new runs, check or merge'; fi
 id_file(){ readelf -n "$1" | awk '/Build ID:/ {print $3}'; }
@@ -178,6 +210,9 @@ check(){
  if [[ $guided == true ]]; then
   # Keep resolved values separate from human-readable diagnostics.
   printf 'HC_PLAN\0'; printf '%s\0' "$DESKTOP_SCRIPT" "$DESKTOP_DURATION" "$GAMING_DURATION" "$SCHBENCH_ARGS" "$GENERATE_HTML_REPORT" "$GENERATE_SUBSYSTEM_STATS" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$RELEASE_BALANCED_WEIGHTS" "$VMLINUX" "$KERNEL_VARIANT" "$KERNEL_ROOT" "$BUILD_ROOT" "$LLVM_DIR" "$TC_BUILD_DIR" "$DISABLE_IDLE_POLLING"
+ fi
+ if active desktop && [[ -f $DESKTOP_SCRIPT ]] && grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then
+  passed 'KDE Plasma (Wayland) session'
  fi
  [[ $DISABLE_IDLE_POLLING == true || $DISABLE_IDLE_POLLING == false ]] || die "DISABLE_IDLE_POLLING must be true or false"
  for c in perf python3 readelf sudo sysctl; do command -v "$c" >/dev/null || die "Missing $c"; done
@@ -256,10 +291,16 @@ fi
 # Re-enter through the inhibitor only if this resume still needs perf.
 # Recheck under the project lock in the child before doing any work.
 pending=()
+if [[ $cmd == record && $# == 2 && ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
+ if [[ $n == desktop ]]; then desktop_session_check; fi
+ exec 9>&-
+ exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "${original_args[@]}"
+fi
 if [[ $cmd == resume ]]; then
  for n in "${NAMES[@]}"; do
   if needs_record "$n"; then pending+=("$n"); fi
  done
+ if [[ " ${pending[*]} " == *" desktop "* ]]; then desktop_session_check; fi
  if (( ${#pending[@]} )) && [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
   exec 9>&-
   exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" resume "$RUN"
@@ -336,6 +377,7 @@ esac
 if (( ${#pending[@]} )); then
  saved_names=("${NAMES[@]}")
  NAMES=("${pending[@]}")
+ if active desktop; then desktop_session_check; fi
  check "$RUN/vmlinux.unstripped"
  permissions
  (

@@ -24,6 +24,28 @@ record_workload() {
  [[ -s $out ]] || return 1; mv -- "$out" "$RUN/perf/perf-$n.data"
 }
 
+# Check the session running the built-in desktop workload, not installed packages.
+desktop_session_check(){
+ local desktop=${XDG_CURRENT_DESKTOP:-} session=${XDG_SESSION_TYPE:-} name
+ local plasma=false
+ # Keep the existing contract for user-supplied workload scripts.
+ [[ -f $DESKTOP_SCRIPT ]] && grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT" || return 0
+ if [[ -n $desktop ]]; then
+  case ":${desktop,,}:" in *:kde:*|*:plasma:*) plasma=true;; esac
+ elif [[ ${KDE_FULL_SESSION:-} == true || -n ${KDE_SESSION_VERSION:-} ]]; then
+  desktop=KDE
+  plasma=true
+ else
+  name=${XDG_SESSION_DESKTOP:-${DESKTOP_SESSION:-}}
+  desktop=${name##*/}
+  case ${desktop,,} in kde|plasma|plasmawayland|plasma-wayland) plasma=true;; esac
+ fi
+ if [[ $plasma != true || -z ${WAYLAND_DISPLAY:-} || ( -n $session && ${session,,} != wayland ) ]]; then
+  printf 'Desktop detected: %s | Session: %s | Wayland display: %s\n' "${desktop:-unknown}" "${session:-unknown}" "${WAYLAND_DISPLAY:-none}" >&2
+  die 'KDE Plasma (Wayland) required. The desktop workload uses KWin to control windows. Recording has not started. Log in to Plasma (Wayland), open a terminal there and try again.'
+ fi
+}
+
 # Non-invasive check for the supported v0.6 through v1.1.1 desktop workload.
 desktop_check() {
  local d=${WORKDIR:-$HOME/.local/share/hc-desktop-workload} c

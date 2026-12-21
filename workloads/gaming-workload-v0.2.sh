@@ -79,7 +79,13 @@ HELP
 positive() { [[ $2 =~ ^[1-9][0-9]{0,7}$ ]] || die "$1 must be a positive integer"; }
 check() {
     local cmd var map
-    for cmd in xonotic-sdl timeout mktemp mkdir rm env; do
+    if ! command -v xonotic-sdl >/dev/null; then
+        if [[ ${HC_GAMING_INTEGRATED:-0} == 1 ]] && command -v pacman >/dev/null; then
+            die 'Missing xonotic-sdl. Select Install Xonotic in Guided profiling or run ./autofdo.sh install-xonotic.'
+        fi
+        die 'Missing xonotic-sdl. Install Xonotic and make xonotic-sdl available in PATH.'
+    fi
+    for cmd in timeout mktemp mkdir rm env; do
         command -v "$cmd" >/dev/null || die "Missing command: $cmd"
     done
     [[ -n ${WAYLAND_DISPLAY:-} && -n ${XDG_RUNTIME_DIR:-} ]] || die 'A Wayland session is required'

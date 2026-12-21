@@ -1,3 +1,21 @@
+## v2.3.0 – Preset-aware dependency management
+
+- Review dependencies from the main menu, Guided profiling or System readiness before booting a profiling kernel.
+- Discover missing tools, Python modules and configured LLVM binaries. Separate package suggestions from setup, service and dataset checks.
+- Select individual packages or review all suggestions from the configured pacman repositories. Recheck the selection before sudo and the tools after installation.
+- Add `dependencies` and `install-deps` for the CLI. Keep profiling, dataset preparation and UE5 installation separate.
+
+## v2.2.5 – Check the desktop session before recording
+
+- Require KDE Plasma on Wayland for the built-in desktop workload. Show the detected desktop and session and explain how to continue in Guided profiling and on the command line.
+- Keep completed recordings usable on other desktops. Resume checks the session only if it still needs to record the desktop workload.
+
+## v2.2.4 – Xonotic setup
+
+- Show the required Xonotic SDL client alongside the optional UE5 benchmark in Guided profiling.
+- Offer an interactive system-wide installation via pacman from the TUI or `install-xonotic`. Respect existing installations and keep pacman confirmation enabled.
+- Recheck readiness after returning to the TUI and provide manual installation guidance on systems without pacman.
+
 ## v2.2.3 – Gaming recommendations and resumable downloads
 
 - Use fullscreen at native resolution and a window for fixed sizes. Validate and record the display mode with the test and the profile.

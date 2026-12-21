@@ -3,11 +3,13 @@
 # Copyright (C) 2026 hellsgod
 """Optional keyboard-driven frontend; commands remain in autofdo.sh."""
 import curses
+import json
 import tempfile
 import guided
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -287,6 +289,49 @@ class UI:
             editor=shlex.split(os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'nano')
             self.execute([*editor,p],external=True)
 
+    def dependencies(self, preset=None):
+        if preset is None:
+            preset=self.menu('Dependencies – select a preset',[(v,k) for k,v in guided.CHOICES.items()])
+        if not preset:
+            return
+        title='Dependencies  |  '+preset
+        while True:
+            result=subprocess.run(['./autofdo.sh','_dependencies','--preset',preset],
+                                  cwd=BASE,capture_output=True,text=True,stdin=subprocess.DEVNULL)
+            if result.returncode:
+                self.message(title,result.stderr or result.stdout or 'Dependency check failed.')
+                return
+            try:
+                report=json.loads(result.stdout)
+            except ValueError:
+                self.message(title,'Cannot read dependency list. Check config.conf for extra output.')
+                return
+            if not self.message(title,report['text'],True):
+                return
+            packages=report['packages']
+            actions=[]
+            if packages and report['can_install']:
+                actions.extend([(f'Review and install all missing packages ({len(packages)})','all'),
+                                ('Select packages to install','select')])
+            if report['prepare']:
+                actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
+            actions.extend([('Open configuration','config'),('Check again','repeat'),('Back','back')])
+            choice=self.menu(title,actions)
+            if choice in (None,'back'):
+                return
+            if choice in ('all','select'):
+                names=list(packages)
+                if choice=='select':
+                    names=self.menu('Select packages  |  Space to mark, Enter to review',
+                                    [(k+'  –  '+', '.join(v),k) for k,v in packages.items()],multi=True)
+                if names:
+                    # The CLI revalidates the exact selection and asks before sudo.
+                    self.execute(['install-deps','--preset',preset,*names],approved=True)
+            elif choice=='prepare':
+                self.execute(['bash',report['prepare'],'prepare-all'],external=True)
+            elif choice=='config':
+                self.configure()
+
     def guided_run(self, check_only=False):
         title='System readiness' if check_only else '1 / 3   How do you use your computer?'
         preset=self.menu(title,[(v,k) for k,v in guided.CHOICES.items()])
@@ -299,7 +344,20 @@ class UI:
             if plan: info+='\nKernel image  '+plan['image']
             info+='\nCommand  ./autofdo.sh check --preset '+preset
             ue5_dir=None
+            offer_xonotic=False
             if preset=='gaming':
+                xonotic=shutil.which('xonotic-sdl')
+                if xonotic:
+                    info+='\nXonotic  Ready (required)  '+xonotic
+                else:
+                    info+='\nXonotic  Missing (required for both gaming modes)'
+                    if not shutil.which('pacman'):
+                        info+='\npacman unavailable. Install Xonotic manually and add xonotic-sdl to PATH.'
+                    elif not shutil.which('sudo'):
+                        info+='\nsudo unavailable. Ask an administrator to install Xonotic.'
+                    else:
+                        offer_xonotic=True
+                        info+='\nSelect Install Xonotic on the next screen to review the pacman command.'
                 result=subprocess.run(['./autofdo.sh','_ue5_dir'],cwd=BASE,capture_output=True,text=True)
                 if result.returncode==0 and result.stdout:
                     ue5_dir=Path(result.stdout)
@@ -319,6 +377,9 @@ class UI:
             if not self.message(title,info+'\n\n'+log,True): return
             actions=[]
             if ok and not check_only: actions.append(('Review and start profiling','review'))
+            actions.append(('Manage dependencies','deps'))
+            if offer_xonotic:
+                actions.append(('Install Xonotic (required, via pacman)','install-xonotic'))
             if ue5_dir is not None:
                 if (ue5_dir/'Benchmark.sh').is_file():
                     actions.append(('Test UE5 compatibility (one real run, no perf)','ue5'))
@@ -330,6 +391,13 @@ class UI:
             if check_only and ok: actions.insert(0,('Done','back'))
             choice=self.menu(title,actions)
             if choice in (None,'back'): return
+            if choice=='deps':
+                self.dependencies(preset)
+                continue
+            if choice=='install-xonotic':
+                # Both entry points show the same consent prompt before sudo.
+                self.execute(['install-xonotic'],approved=True)
+                continue
             if choice=='install-ue5':
                 # The installer shows the source, sizes and destination and asks before fetching.
                 if not self.execute(['install-ue5'],approved=True):
@@ -413,13 +481,14 @@ class UI:
     def main(self):
         entries=[('Guided profiling  |  Start here','guided'),('Advanced profiling','advanced'),
                  ('Resume profiling','resume'),('My profiles','profiles'),('Compare profiles','compare'),
-                 ('System readiness','check'),('Configuration','config'),('About AutoFDO','about'),('Exit','exit')]
+                 ('System readiness','check'),('Manage dependencies','deps'),('Configuration','config'),('About AutoFDO','about'),('Exit','exit')]
         while True:
             a=self.menu('Main menu',entries)
             if a in (None,'exit'): return
             try:
                 if a in ('guided','check'): self.guided_run(a=='check')
                 elif a=='advanced': self.advanced()
+                elif a=='deps': self.dependencies()
                 elif a in ('resume','profiles'):
                     p=self.choose_run()
                     if p and a=='resume': self.resume(p)

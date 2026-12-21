@@ -4,6 +4,10 @@
 
 hC-AutoFDO records how your Linux kernel handles everyday tasks, games or large software builds. It creates a file that helps LLVM optimise the next kernel you build.
 
+> [!IMPORTANT]
+> **All built-in presets require an active KDE Plasma session on Wayland for recording.**
+> Every preset includes the desktop workload, which uses KWin to focus windows and position the pointer before scrolling. You can still analyse, merge and compare existing profiles and generate reports on other desktops.
+
 **New to AutoFDO?** Start with [Guided profiling](#your-first-profiling-run) and choose **Balanced** for everyday use. Recording leaves your installed kernel unchanged. To use the result you need to build, install and boot a kernel with the generated profile.
 
 [Requirements](#requirements-and-dependencies) · [First run](#your-first-profiling-run) · [Expert commands](#part-ii--expert-mode--command-line-reference) · [Presets](#presets-both-modes) · [Configuration](#configuration) · [License](#license)
@@ -53,7 +57,8 @@ Balanced and Interactive schedule about 35 minutes of activity by default. Gamin
 
 ### Can I use it?
 
-- **Do I need linux-hC?** No. You need a compatible profiling kernel, hardware branch sampling and the exact unstripped kernel image with debug information. A distribution kernel is usable only if those requirements are met. Check [requirements](#requirements-and-dependencies) before starting. The bundled desktop automation targets KDE Plasma Wayland.
+- **Which desktop do I need?** Log in to **KDE Plasma (Wayland)** and open a terminal in that session. All supplied presets include desktop automation using KWin. Installing KDE applications alone is insufficient. If the session is unsupported or cannot be identified, recording stops before any workload starts. You can still analyse, merge, compare and report existing profiles. Resume checks the session only when the desktop recording is still pending.
+- **Do I need linux-hC?** No. You need a compatible profiling kernel, hardware branch sampling and the exact unstripped kernel image with debug information. A distribution kernel is usable only if those requirements are met. Check [requirements](#requirements-and-dependencies) before starting.
 - **What is the kernel image for?** `vmlinux.unstripped` connects recorded addresses to kernel code. Its Build ID must match the running build. Even another build with the same version string can differ.
 - **Do I need root?** Start as your regular user. Recording requests sudo for temporary profiling permissions and, by default, [CPU idle polling control](#cpu-idle-polling). The [recording safeguards](#automatic-run-inhibition) also request sleep prevention.
 - **Can I keep working?** Save your work first. Desktop automation controls windows and the pointer. Keep the session unlocked and leave it unattended. Unrelated activity can affect the profile.
@@ -86,14 +91,14 @@ I am making the tool available as a standalone project because it may also be us
 
 ## Scope
 
-I develop this tool primarily for my personal use on Arch Linux (x86-64). It should also work on other Arch-based distributions such as CachyOS and EndeavourOS. The desktop workload targets KDE Plasma Wayland. Other distributions and desktop environments have not been validated.
+I develop this tool primarily for my personal use on Arch Linux (x86-64). It should also work on other Arch-based distributions such as CachyOS and EndeavourOS. I develop and test the desktop workload on KDE Plasma under Wayland. Supporting other desktop environments is outside the scope of this project. Contributions and personal adaptations are welcome.
 
 I intend to keep the project focused on my own profiling needs rather than turn it into a universal profiling framework or a general support platform. The supplied presets are starting points based on different usage patterns, not claims of optimal performance for every system.
 
 ## Getting started (both modes)
 
 1. Build and boot a suitable non-AutoFDO profiling kernel. See the kernel's [AutoFDO documentation](https://docs.kernel.org/dev-tools/autofdo.html) for configuration requirements, including `CONFIG_AUTOFDO_CLANG` where applicable and DWARF debug information.
-2. Install the [dependencies](#requirements-and-dependencies) for your selected workloads.
+2. Choose **Manage dependencies** in the TUI to review the [dependencies](#requirements-and-dependencies) for your preset. This step also works before booting the profiling kernel.
 3. Place the exact matching unstripped kernel ELF, `vmlinux.unstripped`, beside `autofdo.sh` (or configure `VMLINUX`).
 4. Copy `config.conf.example` to `config.conf` and adjust your paths and settings. The TUI can also create and edit this file.
 5. If using the desktop workload, prepare its synthetic data:
@@ -137,6 +142,18 @@ The no-argument launch requires an interactive terminal. The optional TUI uses P
 | Space | Mark runs in multi-run selection |
 | Ctrl+U | Clear text input |
 
+### Manage dependencies
+
+Start with **Manage dependencies** in the main menu and choose the preset you intend to record. The same action is available after the system check in **Guided profiling** and **System readiness**. It works even when the profiling kernel or desktop data is missing. The TUI itself needs Bash, Python with curses, coreutils and flock.
+
+1. Read the summary. **Available from configured repositories** lists missing tools with packages offered by your local pacman databases. **Manual checks** covers paths, session requirements, services and software that cannot be installed automatically. Scroll down to see the individual checks.
+2. Choose **Review and install all missing packages** or **Select packages to install**. Use Space to mark packages and Enter to review. Optional UE5 tools are labelled when offered. Xonotic is only required for Gaming.
+3. Check the exact command. Type `y` to continue to `sudo pacman -S --needed`, then review pacman's own package list and size. Declining the first prompt leaves packages unchanged. Only the package transaction needs sudo.
+4. Review the updated list. **Open configuration** lets you correct paths or disable unused applications. **Prepare desktop dataset** is a separate action. The bundled `prepare-all` creates the complete dataset, so it may need Git and FFmpeg even with individual activities disabled.
+5. Return to **System readiness** for the full preflight. Guided profiling automatically repeats its check when you return. Recording always requires a separate action.
+
+The manager never updates the repository databases or the system, runs AUR helpers, starts services, changes drivers or downloads UE5. It uses the package sources configured on your machine. If pacman or sudo is unavailable, you can still review the list and install tools manually. Your PKGBUILD or tc-build checkout may have additional requirements. A custom LLVM directory is checked directly. Missing binaries there require checking `LLVM_DIR`. Use `LLVM_DIR=/usr` only if you intend to use a compatible system LLVM installation.
+
 ### Your first profiling run
 
 For comparisons, see [Preparing for comparable runs](#preparing-for-comparable-runs).
@@ -175,6 +192,7 @@ For linux-hC, make the profile available to the configurator and select it for t
 | My profiles | Open a directory, view or create reports, see build instructions or manage a run. |
 | Compare profiles | Compare two profiles, analyse multiple runs or reopen saved comparisons. |
 | System readiness | Check one preset without starting a recording. |
+| Manage dependencies | Review preset requirements, install selected repository packages and check setup tasks. |
 | Configuration | View defaults or edit local settings. |
 | About AutoFDO | Learn how profiling works. |
 | Exit | Close the menu. |
@@ -211,6 +229,8 @@ All commands remain available independently of the TUI. Run them from the projec
 | `tui` | Launch interactive mode. |
 | `--version` | Show the installed hC-AutoFDO version. |
 | `help`, `-h`, `--help` | Show usage. |
+| `dependencies [--preset NAME]` | Show the local dependency inventory without installing anything. |
+| `install-deps [--preset NAME] [PACKAGE ...]` | Review all suggested packages or select package names from the current list. Ask before running pacman. |
 | `check [--preset NAME]` | Check configuration, dependencies and prepared data. |
 | `all [--preset NAME]` | Record, convert, analyze and merge selected workloads. |
 | `record WORKLOAD [RUN]` | Record one workload; optionally append to an existing run. |
@@ -582,10 +602,22 @@ SCROLL_TARGET_SMARTGIT="50:30"
 The **Gaming** preset includes schbench, the desktop workload and about 20 minutes of gameplay. Prepare the [desktop dataset](#desktop-workload) first. Keep your Wayland session unlocked. Xonotic SDL requires hardware-accelerated OpenGL and runs local bot matches with automatic spectating and map rotation in a temporary user directory.
 
 ```bash
-sudo pacman -S --needed xonotic
+./autofdo.sh install-xonotic
 ./autofdo.sh check --preset gaming
 ./autofdo.sh all --preset gaming
 ```
+
+#### Required Xonotic SDL client
+
+Both gaming modes require `xonotic-sdl`. If it is already available in your PATH, skip installation. A manual installation works too.
+
+On Arch Linux and CachyOS, choose **Guided profiling → Gaming → Install Xonotic** on the readiness screen or run `./autofdo.sh install-xonotic`. You can install Xonotic before booting a profiling kernel. Review the command and type `y` to continue. Only the package command runs with elevated privileges.
+
+```bash
+sudo pacman -S --needed xonotic
+```
+
+Pacman shows the packages, dependencies and sizes for confirmation. The installer checks for `xonotic-sdl` afterwards. The TUI repeats the system check when you return. Starting a recording remains a separate choice. Checks, recording and resume never install packages. If pacman is unavailable, install the SDL client through your distribution and check that `command -v xonotic-sdl` prints its path.
 
 #### Optional UE5 installation and compatibility test
 
@@ -686,6 +718,8 @@ I use `development-release` to generate both profiles for linux-hC without repea
 If an earlier Development Release run produced only `hC-development.afdo`, run `./autofdo.sh merge "$RUN" --preset balanced` to add the missing profile from the converted schbench and desktop profiles. This uses the current Balanced preset. To use the original saved weights for both outputs, run `./autofdo.sh merge "$RUN"` without an override.
 
 ## Requirements and dependencies
+
+For a read-only inventory, use `./autofdo.sh dependencies --preset balanced`. To review installation of all suggested packages, use `./autofdo.sh install-deps --preset balanced`. To install a subset, append the listed package names, for example `./autofdo.sh install-deps --preset balanced ripgrep mpv`. The installer rechecks the selection before invoking sudo. Unknown and already satisfied selections are rejected. The default preset is Balanced.
 
 The running kernel must support the selected PMU event and branch-stack recording. The build ID of `vmlinux.unstripped` must match the running kernel; a matching kernel release name alone is insufficient.
 

@@ -64,6 +64,7 @@ def check(base, preset):
 def advice(log):
     log='\n'.join(line for line in log.splitlines() if not line.startswith('[OK]'))
     for marker, tip in [
+        ('KDE Plasma (Wayland) required','Recording blocked. Sign in to Plasma (Wayland) and start hC-AutoFDO from a terminal in that session. Existing runs can still be analysed.'),
         ('Another run','Wait until the current run finishes.'),
         ('Build ID mismatch','Boot the kernel built with this exact image or point VMLINUX to its matching image.'),
         ('Wrong kernel','Check the running kernel and EXPECTED_KERNEL_SUFFIX.'),
@@ -75,6 +76,7 @@ def advice(log):
         ('python-dbus','Install python-dbus for automatic sleep prevention.'),
         ('Wayland','Run from a KDE Plasma Wayland session.'),
         ('KWin scripting','Check the Plasma session and qdbus access.'),
+        ('Missing xonotic-sdl','Gaming requires the Xonotic SDL client. See the installation options below.'),
         ('Missing schbench','Install schbench for the scheduler exercise.'),
         ('prepare-all','Prepare the desktop files below. Existing data may need manual repair.'),
         ('dataset','Check the desktop files. Preparation skips data already present.'),
