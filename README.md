@@ -709,6 +709,20 @@ To record only gaming, use `./autofdo.sh record gaming --preset gaming`. The exi
 
 I deliberately define presets by usage pattern rather than hardware class. A laptop and a desktop may be used for very similar tasks, while two desktop systems may have entirely different workloads.
 
+### Recording order
+
+Recording starts with **schbench → Desktop → Gaming → Kernel build → LLVM build**. Only enabled workloads run. This keeps scheduler and desktop recordings ahead of large builds, including when Development Release reuses them for Balanced. Guided profiling shows this order before you start.
+
+| Preset | Recording sequence |
+|---|---|
+| Balanced and Interactive | schbench → Desktop |
+| Gaming | schbench → Desktop → Gaming |
+| Development and Development Release | schbench → Desktop → Kernel build → LLVM build |
+
+Resume keeps completed recordings and follows the new order for missing ones, including runs started with older versions. The manual `record` command still records just the workload you select.
+
+### Profile weights
+
 | Preset | Kernel build | LLVM build | schbench | Desktop | Gaming |
 |---|---:|---:|---:|---:|---:|
 | `balanced` (default) | 0% | 0% | 30% | 70% | 0% |

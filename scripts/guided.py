@@ -16,6 +16,7 @@ CHOICES = {
     'development-release': 'Development Release     | Development and Balanced in one run',
 }
 NAMES = ('kernel','llvm','schbench','desktop','gaming')
+RECORD_ORDER = ('schbench','desktop','gaming','kernel','llvm')
 LABELS = ('Kernel build','LLVM build','Scheduler exercise','Desktop activity','Gaming (Xonotic)')
 ABOUT = """AutoFDO gives the compiler a record of how the kernel handled your workloads. It can use this information when placing code or deciding which functions to inline.
 
@@ -106,10 +107,12 @@ def review(preset, plan):
     variable=False
     match=re.search(r'(?:^|\s)-r\s*(\d+)(?:\s|$)',plan['args'])
     durations=[None,None,match[1] if match else None,plan['desktop'],plan['gaming']]
-    lines.append('\nActivity                 Target weight     Planned duration')
+    lines.append('\nRecording order          Target weight     Planned duration')
     if plan.get('games'):
         lines.insert(2,plan['games'])
-    for name,label,w,d in zip(NAMES,LABELS,weights,durations):
+    activities = dict(zip(NAMES,zip(LABELS,weights,durations)))
+    for name in RECORD_ORDER:
+        label,w,d = activities[name]
         if name=='gaming' and 'UE5' in plan.get('games',''):
             label='Gaming (Xonotic + UE5)'
         if not w:

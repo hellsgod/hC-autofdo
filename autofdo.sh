@@ -48,7 +48,7 @@ Individual steps
 
 Presets: balanced (default), interactive, gaming, development, development-release
 Development Release produces development and balanced profiles in one session.
-Workloads: kernel, llvm, schbench, desktop, gaming
+Recording order: schbench, desktop, gaming, kernel, llvm (enabled workloads only)
 Show the installed version with ./autofdo.sh --version.
 HELP
   exit 0;;
@@ -73,7 +73,9 @@ fi
 source "$BASE/scripts/workloads.sh"
 source "$BASE/scripts/idle_poll.sh"
 source "$BASE/scripts/gaming.sh"
+# Keep the existing weight, conversion and analysis order independent of recording.
 ALL_NAMES=(kernel llvm schbench desktop gaming)
+RECORD_ORDER=(schbench desktop gaming kernel llvm)
 NAMES=()
 PRESET=default
 RELEASE_BALANCED_WEIGHTS=
@@ -307,10 +309,13 @@ if [[ $cmd == record && $# == 2 && ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
  exec 9>&-
  exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "${original_args[@]}"
 fi
-if [[ $cmd == resume ]]; then
- for n in "${NAMES[@]}"; do
-  if needs_record "$n"; then pending+=("$n"); fi
+if [[ $cmd == all || $cmd == resume ]]; then
+ for n in "${RECORD_ORDER[@]}"; do
+  active "$n" || continue
+  if [[ $cmd == all ]] || needs_record "$n"; then pending+=("$n"); fi
  done
+fi
+if [[ $cmd == resume ]]; then
  if [[ " ${pending[*]} " == *" desktop "* ]]; then desktop_session_check; fi
  if (( ${#pending[@]} )) && [[ ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
   exec 9>&-
@@ -381,10 +386,7 @@ analysis(){
 merge(){
  analysis "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$MERGE_LABEL"
 }
-case $cmd in
- all) pending=("${NAMES[@]}");;
- record) pending=("$n");;
-esac
+if [[ $cmd == record ]]; then pending=("$n"); fi
 if (( ${#pending[@]} )); then
  saved_names=("${NAMES[@]}")
  NAMES=("${pending[@]}")

@@ -91,7 +91,7 @@ class PipelineTests(unittest.TestCase):
         start = src.index('pending=()')
         end = src.index('analysis(){', start)
         src = src[:start] + src[end:]
-        start = src.index('case $cmd in', src.index('merge(){'))
+        start = src.index('if [[ $cmd == record ]]; then pending=', src.index('merge(){'))
         end = src.index('case $cmd in\n all|resume|merge)', start)
         script.write_text(src[:start]+src[end:])
         (self.root/'config.conf').write_text(

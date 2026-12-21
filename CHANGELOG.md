@@ -1,3 +1,9 @@
+## v2.4.0 – Record interactive workloads before builds
+
+- Record enabled workloads in the order schbench, desktop, gaming, kernel and LLVM.
+- Show the recording sequence in Guided profiling and CLI help.
+- Resume only missing recordings in the same order. Preset weights, manual recording and both Development Release outputs stay unchanged.
+
 ## v2.3.2 – Chromium fallback for the desktop workload
 
 - Prefer installed Brave and offer Chromium through Manage dependencies when neither browser is installed.
