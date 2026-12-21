@@ -104,7 +104,7 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 5. If using the desktop workload, prepare its synthetic data:
 
    ```sh
-   ./workloads/desktop-workload-v1.1.1.sh prepare-all
+   ./workloads/desktop-workload-v1.2.0.sh prepare-all
    ```
 
 Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
@@ -152,7 +152,28 @@ Start with **Manage dependencies** in the main menu and choose the preset you in
 4. Review the updated list. **Open configuration** lets you correct paths or disable unused applications. **Prepare desktop dataset** is a separate action. The bundled `prepare-all` creates the complete dataset, so it may need Git and FFmpeg even with individual activities disabled.
 5. Return to **System readiness** for the full preflight. Guided profiling automatically repeats its check when you return. Recording always requires a separate action.
 
-The manager never updates the repository databases or the system, runs AUR helpers, starts services, changes drivers or downloads UE5. It uses the package sources configured on your machine. If pacman or sudo is unavailable, you can still review the list and install tools manually. Your PKGBUILD or tc-build checkout may have additional requirements. A custom LLVM directory is checked directly. Missing binaries there require checking `LLVM_DIR`. Use `LLVM_DIR=/usr` only if you intend to use a compatible system LLVM installation.
+The manager never updates the repository databases or the system, runs AUR helpers, starts services, changes drivers or downloads UE5. It uses the package sources configured on your machine. If pacman or sudo is unavailable, you can still review the list and install tools manually. Your PKGBUILD or tc-build checkout may have additional requirements. A custom LLVM directory is checked directly. Missing binaries there require checking `LLVM_DIR`. The default is now `LLVM_DIR="/usr"`. If you previously relied on the old default, set `LLVM_DIR="$HOME/clang24"` in `config.conf` before your next recording. Existing run snapshots keep their saved paths.
+
+#### Local schbench build
+
+If schbench is missing and pacman cannot find it in the configured repositories, choose **Build schbench locally (no sudo)** after installing curl and either GCC or Clang. The CLI equivalent is `./autofdo.sh build-schbench`. Review the source and destination, then type `y`. This step is separate from package installation.
+
+The installer downloads [schbench.c from upstream](https://kernel.googlesource.com/pub/scm/linux/kernel/git/mason/schbench/+/6300b8f3a8922c61ea6bb2cdfa1901a42c0cc6fc/schbench.c) (GPLv2), checks its pinned SHA-256 digest before compiling and installs only the executable in `.local/bin/schbench` inside this project. No system files or shell settings change. The TUI checks dependencies again afterwards. A schbench executable on your PATH always takes precedence. Keep the local executable when updating on the same machine or rebuild it in the new project folder.
+
+#### Desktop browser
+
+By default, the desktop workload looks for Brave (`brave`, then `brave-browser`) and falls back to Chromium. If neither is installed, **Manage dependencies** offers `chromium` when it is available in your configured repositories. You can also choose a specific browser in `config.conf`.
+
+| Setting | Browser activity |
+|---|---|
+| `DESKTOP_BROWSER=auto` | Prefer installed Brave, otherwise use Chromium. |
+| `DESKTOP_BROWSER=brave` | Require Brave. |
+| `DESKTOP_BROWSER=chromium` | Require Chromium, even when Brave is installed. |
+| `DESKTOP_ENABLE_BRAVE=false` | Skip the browser activity entirely, including Chromium. |
+
+Both browsers open the same three test pages with the same launch options and use the same `SCROLL_TARGET_BRAVE` coordinates. Separate test profiles in `heavy/brave-profile` and `heavy/chromium-profile` keep browser data apart. Existing desktop datasets can be reused. An explicit custom `BRAVE_BIN` takes priority in auto mode.
+
+New runs save the selected browser for resume. If it is missing when you resume a pending desktop recording, reinstall that browser. Comparisons include the browser when desktop activity contributes to the profile. For repeatable comparisons, keep the browser consistent.
 
 ### Your first profiling run
 
@@ -230,6 +251,7 @@ All commands remain available independently of the TUI. Run them from the projec
 | `--version` | Show the installed hC-AutoFDO version. |
 | `help`, `-h`, `--help` | Show usage. |
 | `dependencies [--preset NAME]` | Show the local dependency inventory without installing anything. |
+| `build-schbench` | Confirm a verified local build for the scheduler workload. |
 | `install-deps [--preset NAME] [PACKAGE ...]` | Review all suggested packages or select package names from the current list. Ask before running pacman. |
 | `check [--preset NAME]` | Check configuration, dependencies and prepared data. |
 | `all [--preset NAME]` | Record, convert, analyze and merge selected workloads. |
@@ -545,7 +567,7 @@ I developed the desktop workload to capture kernel activity beyond compilation a
 Prepare the synthetic datasets:
 
 ```sh
-./workloads/desktop-workload-v1.1.1.sh prepare-all
+./workloads/desktop-workload-v1.2.0.sh prepare-all
 ```
 
 Complete existing datasets are reused. Interrupted new preparation can be retried; incomplete datasets that cannot be reused must be backed up and moved aside manually. Individual `prepare`, `prepare-heavy` and `prepare-media` commands are available for targeted preparation. Heavy preparation uses git even without SmartGit; media preparation is needed for playback.
@@ -553,7 +575,7 @@ Complete existing datasets are reused. Interrupted new preparation can be retrie
 For a short standalone run without SmartGit:
 
 ```sh
-ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v1.1.1.sh run
+ENABLE_SMARTGIT=false DURATION=300 ./workloads/desktop-workload-v1.2.0.sh run
 ```
 
 The standalone script enables SmartGit by default, unlike the automation. If using SmartGit, complete its initial setup in the isolated workload home first.
@@ -578,7 +600,7 @@ The socket path follows `YDOTOOL_SOCKET`, then `$XDG_RUNTIME_DIR/.ydotool_socket
 
 #### KWin automation and recording context
 
-When Brave stays open across cycles, the helper checks for its workload window before the first maximize request. If it is missing, the helper checks again every 100 ms for up to three seconds. A ready window incurs no extra sleep. After a timeout the usual focus and pointer checks still apply. Later cycles skip this startup check.
+When the browser stays open across cycles, the helper checks for its workload window before the first maximize request. If it is missing, the helper checks again every 100 ms for up to three seconds. A ready window incurs no extra sleep. After a timeout the usual focus and pointer checks still apply. Later cycles skip this startup check.
 
 The default `DESKTOP_KWIN_MODE=persistent` reuses a KWin script for window actions and pointer checks. The helper sends each command through a pending D-Bus request. After a gap of 20 seconds or more it reloads the script on demand to avoid an expired request. There is no background KWin polling. A communication timeout stops the run to avoid repeating an uncertain action. If needed, set `DESKTOP_KWIN_MODE=legacy` in `config.conf` to load a script per action. Both modes use the same application sequence, input settings and GPU benchmarks. A single monitor per GPU benchmark checks new log output once per second.
 
@@ -760,9 +782,9 @@ Example Arch Linux package names:
 sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
 ```
 
-`python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.1.1 whenever KWin and application automation are enabled.
+`python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.2.0 whenever KWin and application automation are enabled.
 
-Install `schbench` when enabled (check your repositories or the AUR). `pciutils` is optional for hardware metadata.
+Install `schbench` from your repositories or use the [local build](#local-schbench-build). `pciutils` is optional for hardware metadata.
 
 A compatible LLVM toolchain providing `llvm-profgen` and `llvm-profdata` with kernel profiling and extbinary support is required. Set `LLVM_DIR` to its installation prefix (for example `/usr` if the packaged tools meet these requirements).
 
@@ -794,7 +816,7 @@ A working Plasma Wayland session, suitable graphics and video decoding drivers, 
 systemctl --user enable --now ydotool.service
 ```
 
-Brave is enabled by default. SmartGit is optional and disabled by default in the AutoFDO automation. Example AUR packages are `brave-bin` and `smartgit`; review their PKGBUILDs before installation. The browser executable may be `brave` or `brave-browser`. The desktop workload launches Brave with `--password-store=basic` and a dedicated test profile to avoid desktop keyring prompts. Do not use this test profile for personal credentials.
+The [desktop browser](#desktop-browser) is enabled by default. Brave and Chromium use `--password-store=basic` with dedicated test profiles to avoid desktop keyring prompts. Do not use these profiles for personal credentials. SmartGit is optional and disabled by default. If you use AUR packages such as `brave-bin` or `smartgit`, review their PKGBUILDs before installation.
 
 LibreOffice provides Writer and Draw, curl is used for network activity, FFmpeg prepares media files, mpv plays them, vkmark provides Vulkan activity and glmark2-wayland provides OpenGL activity. Disable unused components using the `DESKTOP_ENABLE_*` settings in `config.conf`.
 
@@ -802,7 +824,7 @@ Package names are examples and have not been verified against live repositories.
 
 ## Configuration
 
-When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v1.1.1. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
+When upgrading, include the top-level `VERSION` file. The distribution ships desktop workload v1.2.0. If your local `DESKTOP_SCRIPT` still points to an earlier bundled version, remove that override or keep your own copy. Existing runs use the workload scripts saved in their run directories.
 
 Configuration files are trusted Bash code and are loaded in this order:
 

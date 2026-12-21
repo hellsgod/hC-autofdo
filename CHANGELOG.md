@@ -1,3 +1,17 @@
+## v2.3.2 – Chromium fallback for the desktop workload
+
+- Prefer installed Brave and offer Chromium through Manage dependencies when neither browser is installed.
+- Choose auto, brave or chromium with DESKTOP_BROWSER. DESKTOP_ENABLE_BRAVE=false still skips all browser activity.
+- Use separate browser profiles with the same test pages, launch options, KWin targeting and workload sequence in desktop workload v1.2.0.
+- Save the selected browser for resume and include browser information in desktop metadata and comparisons.
+
+## v2.3.1 – System LLVM and local schbench setup
+
+- Default to /usr for LLVM. Set LLVM_DIR="$HOME/clang24" in config.conf to retain the previous default.
+- Prefer installed schbench and configured package repositories. Offer a separate, confirmed local build when no package is found.
+- Verify the pinned source before compilation and use the local executable for preflight, recording and resume when needed.
+- Clarify manual Brave setup and keep the Plasma Wayland requirement visible before setup.
+
 ## v2.3.0 – Preset-aware dependency management
 
 - Review dependencies from the main menu, Guided profiling or System readiness before booting a profiling kernel.

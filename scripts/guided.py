@@ -77,7 +77,7 @@ def advice(log):
         ('Wayland','Run from a KDE Plasma Wayland session.'),
         ('KWin scripting','Check the Plasma session and qdbus access.'),
         ('Missing xonotic-sdl','Gaming requires the Xonotic SDL client. See the installation options below.'),
-        ('Missing schbench','Install schbench for the scheduler exercise.'),
+        ('Missing schbench','Open Manage dependencies to install schbench or build it locally.'),
         ('prepare-all','Prepare the desktop files below. Existing data may need manual repair.'),
         ('dataset','Check the desktop files. Preparation skips data already present.'),
         ('Missing /','Check the path above. Set VMLINUX to the unstripped image for the running kernel.'),

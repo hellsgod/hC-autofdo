@@ -52,7 +52,7 @@ class DesktopSession(unittest.TestCase):
     def test_resume(self):
         run=self.d/'runs'/'session'
         (run/'perf').mkdir(parents=True)
-        shutil.copy(self.d/'workloads'/'desktop-workload-v1.1.1.sh',run/'desktop-workload.sh')
+        shutil.copy(self.d/'workloads'/'desktop-workload-v1.2.0.sh',run/'desktop-workload.sh')
         (run/'config.conf').write_text('WEIGHT_KERNEL=0\nWEIGHT_LLVM=0\nWEIGHT_DESKTOP=70\nWEIGHT_SCHBENCH=30\n')
         (run/'vmlinux.unstripped').touch()
         for cmd in [('resume',run),('record','desktop',run)]:

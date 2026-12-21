@@ -84,6 +84,8 @@ def context(run, label):
                 continue
             if isinstance(data, dict):
                 for field, value in data.items():
+                    if field == 'browser' and value in ('brave','chromium'):
+                        result['DESKTOP_BROWSER'] = value
                     if type(value) in (int, float) or field == 'filesystem' and isinstance(value,str):
                         result['DESKTOP_'+phase.upper()+'_'+field] = value
         log = run / 'logs' / 'record-desktop.log' 

@@ -24,7 +24,7 @@ class Setup(unittest.TestCase):
             shutil.copytree(BASE/name,self.d/name)
         self.bin=self.d/'bin'
         self.bin.mkdir()
-        for name in ('bash','dirname','grep','flock','mkdir','chmod','cat','python3'):
+        for name in ('bash','dirname','realpath','grep','flock','mkdir','chmod','cat','python3'):
             (self.bin/name).symlink_to(shutil.which(name))
         self.env={'PATH':str(self.bin),'HOME':str(self.d),'XDG_CURRENT_DESKTOP':'GNOME'}
         self.config=self.d/'config.conf'
@@ -57,6 +57,7 @@ esac""")
         return json.loads(r.stdout)
 
     def test_scope(self):
+        self.config.write_text('LLVM_DIR="$HOME/clang24"\n')
         report=self.inventory()
         self.assertIn('KDE Plasma',report['text'])
         self.assertIn('ripgrep',report['packages'])
@@ -142,3 +143,100 @@ esac""")
         self.assertFalse(report['packages'])
         self.assertIn('despite installed ripgrep',report['text'])
         self.assertFalse(self.log.exists())
+
+    def test_repo_first(self):
+        report=self.inventory()
+        self.assertIn('schbench',report['packages'])
+        self.assertFalse(report['local_build'])
+        tool=Path('/usr/bin/llvm-profgen')
+        if tool.is_file() and os.access(tool,os.X_OK):
+            self.assertIn(['Toolchain','llvm-profgen','ready'],report['rows'])
+        else:
+            self.assertIn('llvm-profgen',report['packages']['llvm'])
+
+    def test_build_tui(self):
+        self.exe('pacman','exit 1')
+        report=self.inventory()
+        self.assertTrue(report['local_build'])
+        ui=Mock()
+        ui.menu.side_effect=['schbench','back']
+        with patch.object(tui,'BASE',self.d),patch.dict(os.environ,self.env,clear=True):
+            tui.UI.dependencies(ui,'balanced')
+        ui.execute.assert_called_once_with(['build-schbench'],approved=True)
+        self.assertEqual(ui.message.call_count,2)
+
+    def test_local_cancel_and_bad_download(self):
+        self.exe('curl',f'echo YQ== >source.b64; echo fetched >> "{self.d}/log"')
+        self.exe('gcc',f'echo compiled >> "{self.d}/log"')
+        r=self.cli('build-schbench',answer='n\n')
+        self.assertIn('Cancelled',r.stderr)
+        self.assertFalse((self.d/'log').exists())
+        r=self.cli('build-schbench',answer='y\n')
+        self.assertIn('checksum mismatch',r.stderr)
+        self.assertEqual((self.d/'log').read_text(),'fetched\n')
+        self.assertFalse((self.d/'.local/bin/schbench').exists())
+        self.assertFalse(self.log.exists())
+
+    def test_scheduler_resolution(self):
+        local=self.d/'.local/bin/schbench'
+        local.parent.mkdir(parents=True)
+        local.write_text('#!/bin/bash\nexit 0\n')
+        local.chmod(0o755)
+        for binary in [local,self.bin/'schbench']:
+            if binary!=local:
+                self.exe('schbench','exit 0')
+            report=self.inventory()
+            self.assertFalse(report['local_build'])
+            self.assertEqual(report['scheduler'],str(binary))
+            self.assertNotIn('schbench',report['packages'])
+            r=subprocess.run(['bash','-c','BASE=$PWD; source scripts/workloads.sh; schbench_path'],
+                             cwd=self.d,env=self.env,text=True,capture_output=True)
+            self.assertEqual(r.stdout.strip(),str(local) if binary==local else 'schbench')
+            self.assertEqual(self.cli('build-schbench').returncode,0)
+
+    def test_browser_install(self):
+        self.assertIn('chromium',self.inventory()['packages'])
+        r=self.cli('install-deps','chromium',answer='y\n')
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn(['Desktop','Browser (Chromium)','ready'],self.inventory()['rows'])
+        self.assertEqual(self.log.read_text(),'pacman -S --needed chromium\n')
+        self.exe('brave-browser','exit 0')
+        self.assertIn(['Desktop','Browser (Brave)','ready'],self.inventory()['rows'])
+        self.config.write_text('DESKTOP_BROWSER=chromium\n')
+        self.assertIn(['Desktop','Browser (Chromium)','ready'],self.inventory()['rows'])
+
+    def test_browser_fixed_and_disabled(self):
+        self.config.write_text('DESKTOP_BROWSER=brave\n')
+        self.assertNotIn('chromium',self.inventory()['packages'])
+        self.config.write_text('DESKTOP_ENABLE_BRAVE=false\n')
+        self.assertNotIn('chromium',self.inventory()['packages'])
+        self.config.write_text('DESKTOP_BROWSER=bad\n')
+        self.assertNotEqual(self.cli('dependencies').returncode,0)
+
+    def test_browser_launcher(self):
+        source=(self.d/'workloads/desktop-workload-v1.2.0.sh').read_text()
+        code=source.split('case ${1:-} in\n    prepare-all)')[0]+'''
+launch_brave() { printf '%s\\n' "$@"; }
+WORKDIR='/tmp/test data'
+SCRATCH=/tmp
+TOKEN=hc-test
+HTTP_URL=http://localhost
+select_browser
+heavy_launch brave
+'''
+        self.exe('chromium','exit 0')
+        def launch(mode):
+            return subprocess.run(['bash','-c',code],env=dict(self.env,DESKTOP_BROWSER=mode),
+                                  capture_output=True,text=True)
+        self.assertNotEqual(launch('brave').returncode,0)
+        chromium=launch('auto')
+        self.assertEqual(chromium.returncode,0,chromium.stderr)
+        self.exe('brave','exit 0')
+        brave=launch('auto')
+        self.assertEqual(brave.returncode,0,brave.stderr)
+        a,b=brave.stdout.splitlines(),chromium.stdout.splitlines()
+        self.assertEqual(a[1:3],['brave','--user-data-dir=/tmp/test data/heavy/brave-profile'])
+        self.assertEqual(b[1:3],['chromium','--user-data-dir=/tmp/test data/heavy/chromium-profile'])
+        self.assertEqual(a[3:],b[3:])
+        self.assertIn('--password-store=basic',b)
+        self.assertEqual(len([arg for arg in b if arg.endswith('.html')]),3)

@@ -1,7 +1,7 @@
 import pathlib, shutil, subprocess, unittest
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
-SCRIPT = (BASE/'workloads/desktop-workload-v1.1.1.sh').read_text()
+SCRIPT = (BASE/'workloads/desktop-workload-v1.2.0.sh').read_text()
 
 class DesktopInputTests(unittest.TestCase):
     def test_embedded_python(self):
@@ -147,7 +147,7 @@ helper_stop
         if subprocess.call([sys.executable,'-c','from gi.repository import Gio,GLib'],stderr=subprocess.DEVNULL):
             self.skipTest('python-gobject unavailable')
         subprocess.run(['dbus-run-session','--',sys.executable,str(BASE/'tests/mock_desktop_bus.py'),
-                        str(BASE/'workloads/desktop-workload-v1.1.1.sh')],check=True,timeout=25)
+                        str(BASE/'workloads/desktop-workload-v1.2.0.sh')],check=True,timeout=25)
 
     def test_glib_callbacks(self):
         try:

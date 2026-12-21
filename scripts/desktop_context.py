@@ -43,6 +43,9 @@ def completed(log):
     result = {}
     with log.open(errors='replace') as stream:
         for line in stream:
+            browser = re.search(r'Desktop browser: (brave|chromium)\s*$',line)
+            if browser:
+                result['browser'] = browser[1]
             m = re.search(r'Finished after (\d+) seconds \((\d+) cycles\)\.',line)
             if m:
                 result.update(duration_s=int(m[1]), cycles=int(m[2]))

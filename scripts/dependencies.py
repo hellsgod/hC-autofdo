@@ -18,6 +18,24 @@ def succeeds(*args):
         return False
 
 
+def browser_choice(env):
+    mode = env.get('DESKTOP_BROWSER','auto')
+    custom = env.get('BRAVE_BIN') or 'brave'
+    if mode not in ('auto','brave','chromium'):
+        raise ValueError('Set DESKTOP_BROWSER to auto, brave or chromium.')
+    if Path(custom).name == 'chromium' and mode != 'brave':
+        return 'chromium',custom,'chromium' if custom=='chromium' else ''
+    if mode != 'chromium':
+        if custom != 'brave' and Path(custom).name != 'chromium':
+            return 'brave',custom,''
+        for name in ('brave','brave-browser'):
+            if shutil.which(name):
+                return 'brave',name,''
+        if mode == 'brave':
+            return 'brave','brave','brave-bin brave-browser'
+    return 'chromium','chromium','chromium'
+
+
 def inventory(env):
     rows, manual, packages = [], [], {}
     pacman = bool(shutil.which('pacman'))
@@ -42,7 +60,7 @@ def inventory(env):
                 return
         else:
             manual.append(f'{label} missing. '+(hint or 'Install manually'+(' ('+choices+').' if choices else '.')))
-        rows.append((group, label, 'manual'))
+        rows.append((group, label, 'see manual checks'))
 
     def program(group, cmd, packages=None, hint=''):
         check(group, cmd, shutil.which(cmd), cmd if packages is None else packages, hint)
@@ -66,8 +84,18 @@ def inventory(env):
     for tool in tools:
         check('Toolchain',tool,executable(llvm/tool),'llvm' if llvm == Path('/usr/bin') else '',
               f'Check LLVM_DIR ({llvm.parent}) or configure a compatible toolchain.')
+    local_build = False
+    scheduler = None
     if 'schbench' in active:
-        program('Scheduler','schbench','schbench','Check your repositories or install schbench manually.')
+        local = Path(__file__).resolve().parents[1]/'.local/bin/schbench'
+        scheduler = shutil.which('schbench') or (str(local) if executable(local) else None)
+        if scheduler or available('schbench'):
+            check('Scheduler','schbench',scheduler,'schbench')
+        else:
+            local_build = True
+            rows.append(('Scheduler','schbench','local build available'))
+            program('Local build','curl')
+            check('Local build','gcc or clang',shutil.which('gcc') or shutil.which('clang'),'gcc')
     if 'kernel' in active:
         program('Kernel build','makepkg','pacman')
         program('Kernel build','/usr/bin/time','time')
@@ -114,11 +142,11 @@ def inventory(env):
                 path=data/name
                 return path.is_file() and path.stat().st_size>0
             if flag('ENABLE_HEAVY_APPLICATIONS'):
-                if flag('DESKTOP_ENABLE_BRAVE'):
-                    browser=env.get('BRAVE_BIN','brave')
-                    check('Desktop','Brave',shutil.which(browser) or (browser=='brave' and shutil.which('brave-browser')),
-                          'brave-bin brave-browser' if browser=='brave' else '',
-                          'Check BRAVE_BIN, install Brave manually or set DESKTOP_ENABLE_BRAVE=false.')
+                if flag('DESKTOP_ENABLE_BRAVE') and flag('ENABLE_APPLICATIONS'):
+                    kind,cmd,options=browser_choice(env)
+                    label = 'Browser ('+kind.capitalize()+')'
+                    check('Desktop',label,shutil.which(cmd),options,
+                          f'Check {cmd} and DESKTOP_BROWSER or set DESKTOP_ENABLE_BRAVE=false.')
                     files.extend(f'heavy/web/page{i}.html' for i in range(3))
                 if flag('DESKTOP_ENABLE_WRITER') or flag('DESKTOP_ENABLE_DRAW'):
                     cmd=env.get('LIBREOFFICE_BIN','libreoffice')
@@ -159,7 +187,7 @@ def inventory(env):
         manual.append('pacman unavailable. Use your distribution package manager.')
     elif not sudo:
         manual.append('sudo unavailable. Ask an administrator to install missing packages.')
-    return dict(rows=rows,manual=manual,packages=packages,can_install=pacman and sudo,prepare=prepare)
+    return dict(local_build=local_build,scheduler=scheduler,rows=rows,manual=manual,packages=packages,can_install=pacman and sudo,prepare=prepare)
 
 
 def render(report):
@@ -172,6 +200,14 @@ def render(report):
         lines.extend('  '+p+'  —  '+', '.join(names) for p,names in report['packages'].items())
     else:
         lines.append('\nNo additional repository packages identified.')
+    if 'chromium' in report['packages'] and os.environ.get('DESKTOP_BROWSER')=='auto':
+        lines.append('  Brave was not found. Chromium can run the same browser activity.')
+    if report['local_build']:
+        lines.extend(['\nScheduler  /  No schbench package found in the local repository databases.',
+                      '  Install curl and gcc or clang first. Choose Build schbench locally',
+                      '  or run ./autofdo.sh build-schbench (separate download, no sudo).'])
+    elif report['scheduler']:
+        lines.append('Scheduler executable  /  '+report['scheduler'])
     if report['manual']:
         lines.append('\nManual checks')
         lines.extend('  • '+x for x in report['manual'])
@@ -182,6 +218,12 @@ def render(report):
 
 def main():
     mode,*selected=sys.argv[1:]
+    if mode=='_browser':
+        kind,cmd,_=browser_choice(os.environ)
+        if not shutil.which(cmd):
+            sys.exit(f'Missing browser {cmd}. Open Manage dependencies or check DESKTOP_BROWSER.')
+        print(kind)
+        return 0
     report=inventory(os.environ)
     if mode=='_dependencies':
         print(json.dumps(dict(report,text=render(report))))

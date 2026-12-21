@@ -313,6 +313,8 @@ class UI:
             if packages and report['can_install']:
                 actions.extend([(f'Review and install all missing packages ({len(packages)})','all'),
                                 ('Select packages to install','select')])
+            if report.get('local_build'):
+                actions.append(('Build schbench locally (no sudo)','schbench'))
             if report['prepare']:
                 actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
             actions.extend([('Open configuration','config'),('Check again','repeat'),('Back','back')])
@@ -327,6 +329,8 @@ class UI:
                 if names:
                     # The CLI revalidates the exact selection and asks before sudo.
                     self.execute(['install-deps','--preset',preset,*names],approved=True)
+            elif choice=='schbench':
+                self.execute(['build-schbench'],approved=True)
             elif choice=='prepare':
                 self.execute(['bash',report['prepare'],'prepare-all'],external=True)
             elif choice=='config':

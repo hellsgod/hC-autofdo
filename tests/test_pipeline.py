@@ -168,7 +168,11 @@ class PipelineTests(unittest.TestCase):
         (self.root/'config.conf').write_text('DISABLE_IDLE_POLLING=false\n')
         self.partial_resume(disable=True)
 
-    def partial_resume(self, disable=False):
+    @unittest.skipIf(shutil.which('schbench'), 'System schbench takes priority')
+    def test_resume_local_scheduler(self):
+        self.partial_resume(local=True)
+
+    def partial_resume(self, disable=False, local=False):
         script=self.root/'scripts/idle_poll.sh'
         script.write_text(script.read_text().replace('/sys/devices/system/cpu/', './'))
         state=self.root/'cpu0/cpuidle/state1'
@@ -186,7 +190,14 @@ class PipelineTests(unittest.TestCase):
         (self.root/'scripts/buildid.py').write_text('print("abc")')
         (self.root/'dbus.py').touch()
         self.exe('readelf','#!/bin/sh\necho "Build ID: abc"\necho ".debug_info x"')
-        self.exe('schbench','#!/bin/sh\nexit 0')
+        if local:
+            binary=self.root/'.local/bin/schbench'
+            binary.parent.mkdir(parents=True)
+            binary.write_text('#!/bin/sh\nexit 0')
+            binary.chmod(0o755)
+        else:
+            binary='schbench'
+            self.exe('schbench','#!/bin/sh\nexit 0')
         self.exe('sudo','''#!/bin/sh
 echo "sudo $*" >>calls
 if [ "$2" = tee ]; then shift; exec "$@"; fi
@@ -207,7 +218,7 @@ done
 ''')
         with patch.dict(os.environ, PYTHONPATH=str(self.root)):
             calls = self.cli()
-        self.assertTrue(any(s.endswith(' -- schbench -t 2') for s in calls))
+        self.assertTrue(any(s.endswith(f' -- {binary} -t 2') for s in calls))
         self.assertEqual(sum(s.startswith('record ') for s in calls),2)
         self.assertIn('sudo -n sysctl -w kernel.kptr_restrict=2 kernel.perf_event_paranoid=2',calls)
         self.assertEqual((self.root/'flags').read_text().split(),['0', '1' if disable else '0'])

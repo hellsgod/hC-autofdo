@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 import desktop_context
 import compare
-SCRIPT = (ROOT/'workloads/desktop-workload-v1.1.1.sh').read_text()
+SCRIPT = (ROOT/'workloads/desktop-workload-v1.2.0.sh').read_text()
 
 
 class ControlTests(unittest.TestCase):
@@ -40,9 +40,11 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(before['zram0_memory_bytes'],128)
             desktop_context.save(root,'before',before)
             log = root/'log'
-            log.write_text('[10:15:01] Desktop input: backend=socket moves=40 scrolls=20 corrections=1 skips=0 kwin=persistent loads=1 requests=9 helper_cpu_s=0.162000\n[10:15:01] Finished after 310 seconds (5 cycles).\n')
+            log.write_text('[10:10:01] Desktop browser: chromium\n[10:15:01] Desktop input: backend=socket moves=40 scrolls=20 corrections=1 skips=0 kwin=persistent loads=1 requests=9 helper_cpu_s=0.162000\n[10:15:01] Finished after 310 seconds (5 cycles).\n')
             desktop_context.save(root,'after',desktop_context.completed(log))
             ctx = compare.context(root,'desktop')
+            self.assertEqual(ctx['DESKTOP_BROWSER'],'chromium')
+            self.assertNotIn('DESKTOP_BROWSER',compare.context(root,'schbench'))
             self.assertEqual(ctx['DESKTOP_AFTER_loads'],1)
             self.assertEqual(ctx['DESKTOP_AFTER_cycles'],5)
             self.assertEqual(ctx['DESKTOP_AFTER_helper_cpu_s'],.162)
