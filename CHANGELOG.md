@@ -1,3 +1,11 @@
+## v2.5.0 – Portable Desktop on Wayland
+
+- Integrate Portable Desktop v0.5.3 alongside the original Plasma workflow. Auto selects Plasma on KDE and Portable on other Wayland desktops.
+- Choose the backend in the TUI or configuration. Check its dependencies and prepare shared data with `./autofdo.sh prepare-desktop`.
+- Save the resolved backend and workload files for Resume. Preserve recording order, sampling settings and merge weights.
+- Show the desktop backend in reports and flag comparisons across different backends.
+- Keep Portable I/O diagnostics optional and off by default. Retain activity counters in the run summary.
+
 ## v2.4.0 – Record interactive workloads before builds
 
 - Record enabled workloads in the order schbench, desktop, gaming, kernel and LLVM.

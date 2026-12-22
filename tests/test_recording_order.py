@@ -43,7 +43,7 @@ class RecordingOrder(unittest.TestCase):
 
     def order(self,*cmd):
         out = subprocess.check_output(['./autofdo.sh',*cmd],cwd=self.base,text=True,
-            env=dict(os.environ,HC_AUTOFDO_INHIBITED='1'),timeout=10)
+            env=dict(os.environ,HC_AUTOFDO_INHIBITED='1',XDG_SESSION_TYPE='wayland',WAYLAND_DISPLAY='wayland-0'),timeout=10)
         return [line.split()[1] for line in out.splitlines() if line.startswith('TRACE ')]
 
     def test_presets(self):

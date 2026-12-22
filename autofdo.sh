@@ -19,6 +19,7 @@ Usage: ./autofdo.sh COMMAND [OPTIONS]
 
 Getting started
   tui                            Open Guided profiling (also the interactive default)
+  prepare-desktop [--preset NAME] Prepare shared files for the selected desktop backend
   build-schbench                 Download, verify and build schbench locally
   dependencies [--preset NAME]   List missing packages and manual setup steps
   install-deps [--preset NAME] [PACKAGE ...]
@@ -171,6 +172,14 @@ if [[ $cmd == _preset_weights ]]; then
  done
  exit
 fi
+if [[ $cmd == prepare-desktop ]]; then
+ [[ $# == 0 ]] || die 'Usage: ./autofdo.sh prepare-desktop [--preset NAME]'
+ apply_preset "${requested_preset:-balanced}"
+ desktop_resolve
+ if [[ $DESKTOP_BACKEND == portable ]]; then portable_action prepare-all
+ else bash "$DESKTOP_SCRIPT" prepare-all; fi
+ exit
+fi
 # The package inventory must also work before booting the profiling kernel.
 if [[ $cmd == dependencies || $cmd == _dependencies || $cmd == install-deps ]]; then
  [[ $cmd == install-deps || $# == 0 ]] || die 'Use dependencies [--preset NAME]'
@@ -179,10 +188,11 @@ if [[ $cmd == dependencies || $cmd == _dependencies || $cmd == install-deps ]]; 
  HC_WORKLOADS="${NAMES[*]}"
  HC_SESSION_ERROR=
  if active desktop; then
+  desktop_resolve
   HC_SESSION_ERROR=$(desktop_session_check 2>&1) || :
  fi
  export HC_WORKLOADS HC_SESSION_ERROR PRESET VMLINUX LLVM_DIR KERNEL_ROOT KERNEL_VARIANT TC_BUILD_DIR
- export DESKTOP_BROWSER BRAVE_BIN
+ export DESKTOP_BACKEND DESKTOP_PORTABLE_ROOT DESKTOP_BROWSER BRAVE_BIN
  export GENERATE_SUBSYSTEM_STATS DESKTOP_SCRIPT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_SMARTGIT
  export DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA
  export DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL GAMING_MODE UE5_DIR UE5_RESOLUTION
@@ -195,7 +205,7 @@ if [[ $cmd == all || $cmd == check || ( $cmd == record && $# == 1 ) ]]; then
  fi
  resolve_settings
  select_names
- if active desktop; then desktop_session_check; fi
+ if active desktop; then desktop_resolve; desktop_session_check; fi
  if [[ $cmd != check && ${HC_AUTOFDO_INHIBITED:-0} != 1 ]]; then
   exec 9>&-
   exec python3 "$BASE/scripts/inhibit.py" "$BASE/autofdo.sh" "${original_args[@]}"
@@ -219,6 +229,7 @@ check(){
   # Keep resolved values separate from human-readable diagnostics.
   printf 'HC_PLAN\0'; printf '%s\0' "$DESKTOP_SCRIPT" "$DESKTOP_DURATION" "$GAMING_DURATION" "$SCHBENCH_ARGS" "$GENERATE_HTML_REPORT" "$GENERATE_SUBSYSTEM_STATS" "$WEIGHT_KERNEL" "$WEIGHT_LLVM" "$WEIGHT_SCHBENCH" "$WEIGHT_DESKTOP" "$WEIGHT_GAMING" "$RELEASE_BALANCED_WEIGHTS" "$VMLINUX" "$KERNEL_VARIANT" "$KERNEL_ROOT" "$BUILD_ROOT" "$LLVM_DIR" "$TC_BUILD_DIR" "$DISABLE_IDLE_POLLING"
  fi
+ if active desktop; then echo "Desktop backend: $DESKTOP_BACKEND"; fi
  if active desktop && [[ -f $DESKTOP_SCRIPT ]] && grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then
   passed 'KDE Plasma (Wayland) session'
  fi
@@ -243,7 +254,13 @@ check(){
  if active schbench; then schpath=$(schbench_path) || die 'Missing schbench. Open Manage dependencies.'; passed "Scheduler workload ($schpath)"; fi
  if active desktop; then
   [[ -f $DESKTOP_SCRIPT ]] || die 'Missing desktop script'
-  if grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; passed "Desktop dataset and required tools"; else passed "Custom desktop script present (dependencies unchecked)"; fi
+  if [[ $DESKTOP_BACKEND == portable ]]; then
+   case $DESKTOP_IO_DIAGNOSTICS in true|false) ;; *) die 'Invalid DESKTOP_IO_DIAGNOSTICS';; esac
+   [[ $DESKTOP_ENABLE_BRAVE == true ]] || die 'Portable requires a browser. Set DESKTOP_ENABLE_BRAVE=true'
+   DESKTOP_BROWSER=$(DESKTOP_BROWSER="$DESKTOP_BROWSER" BRAVE_BIN="" python3 -I "$BASE/scripts/dependencies.py" _browser)
+   portable_action check
+   passed 'Portable desktop ready'
+  elif grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT"; then desktop_check; passed "Desktop dataset and required tools"; else passed "Custom desktop script present (dependencies unchecked)"; fi
  fi
  if active gaming; then
   if mixed; then
@@ -268,15 +285,21 @@ new_run(){
  # Store resolved values rather than re-evaluating the current preset later.
  local k
  BRAVE_BIN=${BRAVE_BIN:-}
- if [[ $DESKTOP_ENABLE_BRAVE != true || ${ENABLE_HEAVY_APPLICATIONS:-true} != true || ${ENABLE_APPLICATIONS:-true} != true ]]; then
+ if [[ $DESKTOP_BACKEND != portable ]] && [[ $DESKTOP_ENABLE_BRAVE != true || ${ENABLE_HEAVY_APPLICATIONS:-true} != true || ${ENABLE_APPLICATIONS:-true} != true ]]; then
   DESKTOP_BROWSER=disabled
  fi
- for k in BRAVE_BIN DESKTOP_BROWSER GAMING_PLAN GAMING_MODE UE5_DISPLAY UE5_TEST_FPS UE5_DIR UE5_RUNS UE5_WEIGHT UE5_SIZE UE5_RESOLUTION UE5_TIMEOUT PERIOD_UE5 DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS DISABLE_IDLE_POLLING; do
+ local extra=(DESKTOP_BACKEND)
+ if [[ $DESKTOP_BACKEND == portable ]]; then extra+=(DESKTOP_PORTABLE_ROOT DESKTOP_IO_DIAGNOSTICS DESKTOP_PORTABLE_MEDIA); fi
+ for k in "${extra[@]}" BRAVE_BIN DESKTOP_BROWSER GAMING_PLAN GAMING_MODE UE5_DISPLAY UE5_TEST_FPS UE5_DIR UE5_RUNS UE5_WEIGHT UE5_SIZE UE5_RESOLUTION UE5_TIMEOUT PERIOD_UE5 DESKTOP_KWIN_MODE DESKTOP_INPUT_BACKEND SCROLL_TARGET_BRAVE SCROLL_TARGET_DOLPHIN SCROLL_TARGET_KATE SCROLL_TARGET_WRITER SCROLL_TARGET_DRAW SCROLL_TARGET_SMARTGIT GAMING_SCRIPT GAMING_DURATION PERIOD_GAMING WEIGHT_GAMING XONOTIC_RESOLUTION XONOTIC_FULLSCREEN XONOTIC_FPS XONOTIC_QUALITY XONOTIC_BOTS XONOTIC_MATCH_MINUTES XONOTIC_SPECTATE_DELAY XONOTIC_MAPS KERNEL_ROOT KERNEL_VARIANT EXPECTED_KERNEL_SUFFIX BUILD_ROOT TC_BUILD_DIR LLVM_DIR LLVM_BENCH_DIR VMLINUX DESKTOP_SCRIPT DESKTOP_DURATION PERIOD_KERNEL PERIOD_LLVM PERIOD_SCHBENCH PERIOD_DESKTOP WEIGHT_KERNEL WEIGHT_LLVM WEIGHT_SCHBENCH WEIGHT_DESKTOP MIN_FREE_GIB MIN_TMP_GIB SCHBENCH_ARGS DESKTOP_ENABLE_SMARTGIT DESKTOP_ENABLE_BRAVE DESKTOP_ENABLE_WRITER DESKTOP_ENABLE_DRAW DESKTOP_ENABLE_NETWORK DESKTOP_ENABLE_MEDIA DESKTOP_ENABLE_PERSISTENT DESKTOP_MEDIA_SECONDS DESKTOP_MEDIA_HWDEC DESKTOP_ENABLE_VULKAN DESKTOP_ENABLE_OPENGL DESKTOP_VULKAN_SECONDS DESKTOP_OPENGL_SECONDS DESKTOP_GPU_RESOLUTION PERF_EVENT PERF_EVENT_OPTION PRESET RELEASE_BALANCED_WEIGHTS DISABLE_IDLE_POLLING; do
   printf '%s=%q\n' "$k" "${!k}"
  done > "$RUN/config.conf";
  if [[ $PRESET != default ]]; then cp -- "$BASE/presets/$PRESET.conf" "$RUN/preset.conf"; fi; cp --reflink=auto "$VMLINUX" "$RUN/vmlinux.unstripped"
  if active gaming; then cp -- "$GAMING_SCRIPT" "$RUN/gaming-workload.sh"; fi
  if mixed; then cp -- "$BASE/workloads/ue5.py" "$RUN/ue5.py"; fi
+ if active desktop && [[ $DESKTOP_BACKEND == portable ]]; then
+  mkdir "$RUN/portable"
+  cp -r "$BASE"/workloads/portable/{*.py,browser.js,tasks.sh,documents} "$RUN/portable/"
+ fi
  if active desktop; then cp -- "$DESKTOP_SCRIPT" "$RUN/desktop-workload.sh"; fi
  { echo "hC AutoFDO v$VERSION"; uname -a; date -Is; lscpu; free -h; findmnt -T "$BASE"; findmnt -T "$HOME"; findmnt -T "$BUILD_ROOT" || :; printf "Desktop: %s / %s\n" "${XDG_CURRENT_DESKTOP:-unknown}" "${XDG_SESSION_TYPE:-unknown}"; sysctl kernel.perf_event_max_sample_rate kernel.perf_cpu_time_max_percent || :; command -v lspci >/dev/null && lspci -nnk || :; id_file "$RUN/vmlinux.unstripped"; "$LLVM_DIR/bin/llvm-profgen" --version; perf --version; if active llvm; then git -C "$TC_BUILD_DIR" rev-parse HEAD || :; fi; if active kernel; then git -C "$KERNEL_ROOT" rev-parse HEAD || :; fi; } > "$RUN/metadata.txt"
  if active desktop; then printf 'Desktop browser: %s\n' "$DESKTOP_BROWSER" >> "$RUN/metadata.txt"; fi
@@ -286,7 +309,7 @@ new_run(){
  fi
  echo "Run: $RUN"
 }
-load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; DISABLE_IDLE_POLLING=false; DESKTOP_BROWSER=brave; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
+load_run(){ RUN=$(realpath -- "$1"); [[ $RUN == "$BASE/runs/"* && -f $RUN/config.conf && -f $RUN/vmlinux.unstripped ]] || die 'Invalid run directory'; SCHBENCH_ARGS="-m 2 -t 16 -F 1024 -n 2 -s 2000 -r 90"; DESKTOP_ENABLE_VULKAN=true; DESKTOP_ENABLE_OPENGL=true; DESKTOP_VULKAN_SECONDS=40; DESKTOP_OPENGL_SECONDS=40; DESKTOP_GPU_RESOLUTION=1280x720; DESKTOP_ENABLE_SMARTGIT=true; DESKTOP_ENABLE_BRAVE=true; DESKTOP_ENABLE_WRITER=true; DESKTOP_ENABLE_DRAW=true; PERF_EVENT=RETIRED_TAKEN_BRANCH_INSTRUCTIONS:k; PERF_EVENT_OPTION=--pfm-events; PRESET=default; RELEASE_BALANCED_WEIGHTS=; WEIGHT_GAMING=0; DISABLE_IDLE_POLLING=false; DESKTOP_BROWSER=brave; DESKTOP_BACKEND=plasma; source "$RUN/config.conf"; if [[ $cmd == convert || $cmd == analyze || $cmd == profile-stats || $cmd == subsystems || $cmd == merge ]]; then LLVM_DIR=${AUTOFDO_CONVERT_LLVM_DIR:-$LLVM_DIR}; fi; select_names; }
 case $cmd in
  all) new_run;;
  record) n=${1:-}; [[ " ${ALL_NAMES[*]} " == *" $n "* && -n $n ]] || die 'Unknown workload'; if [[ $# == 2 ]]; then load_run "$2"; else new_run; fi; active "$n" || die "Workload disabled: $n";;
@@ -357,7 +380,7 @@ record_one(){
  local n=$1
  needs_record "$n" || die 'Recording already exists; use a new run for replacement'
  if [[ $n == desktop ]]; then
-  python3 "$BASE/scripts/desktop_context.py" "$RUN" before "${WORKDIR:-$HOME/.local/share/hc-desktop-workload}" || echo 'WARNING: Desktop context unavailable'
+  python3 "$BASE/scripts/desktop_context.py" "$RUN" before "${DESKTOP_PORTABLE_ROOT:-${WORKDIR:-$HOME/.local/share/hc-desktop-workload}}" || echo 'WARNING: Desktop context unavailable'
  fi
  # Read the boot clock outside perf. A timing failure must not invalidate a recording.
  poll_prepare "$n"

@@ -289,6 +289,17 @@ class UI:
             editor=shlex.split(os.environ.get('VISUAL') or os.environ.get('EDITOR') or 'nano')
             self.execute([*editor,p],external=True)
 
+    def desktop_backend(self):
+        mode=self.menu('Desktop backend for new runs in this TUI session',[
+            ('Use config.conf (default auto)','config'),
+            ('Auto  |  Plasma on KDE, Portable on other Wayland desktops','auto'),
+            ('Plasma  |  KDE Wayland, KWin and pointer control','plasma'),
+            ('Portable  |  Wayland, internal scrolling and Office UNO','portable')])
+        if mode=='config':
+            os.environ.pop('HC_DESKTOP_BACKEND',None)
+        elif mode:
+            os.environ['HC_DESKTOP_BACKEND']=mode
+
     def dependencies(self, preset=None):
         if preset is None:
             preset=self.menu('Dependencies – select a preset',[(v,k) for k,v in guided.CHOICES.items()])
@@ -316,7 +327,7 @@ class UI:
             if report.get('local_build'):
                 actions.append(('Build schbench locally (no sudo)','schbench'))
             if report['prepare']:
-                actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
+                actions.append(('Prepare desktop dataset','prepare'))
             actions.extend([('Open configuration','config'),('Check again','repeat'),('Back','back')])
             choice=self.menu(title,actions)
             if choice in (None,'back'):
@@ -332,7 +343,7 @@ class UI:
             elif choice=='schbench':
                 self.execute(['build-schbench'],approved=True)
             elif choice=='prepare':
-                self.execute(['bash',report['prepare'],'prepare-all'],external=True)
+                self.execute(['prepare-desktop','--preset',preset])
             elif choice=='config':
                 self.configure()
 
@@ -345,6 +356,7 @@ class UI:
             title=('System readiness' if check_only else '2 / 3   System readiness')+'  |  '+preset
             info=('Preflight passed. Hardware sampling is tested at recording start.' if ok else
                   'Check stopped. Later requirements are unverified.\n'+guided.advice(log))
+            if plan and plan['weights'][3]: info+='\nDesktop backend  '+plan.get('backend','unknown')
             if plan: info+='\nKernel image  '+plan['image']
             info+='\nCommand  ./autofdo.sh check --preset '+preset
             ue5_dir=None
@@ -381,6 +393,7 @@ class UI:
             if not self.message(title,info+'\n\n'+log,True): return
             actions=[]
             if ok and not check_only: actions.append(('Review and start profiling','review'))
+            actions.append(('Choose desktop backend','backend'))
             actions.append(('Manage dependencies','deps'))
             if offer_xonotic:
                 actions.append(('Install Xonotic (required, via pacman)','install-xonotic'))
@@ -390,11 +403,14 @@ class UI:
                 elif not os.path.lexists(ue5_dir):
                     actions.append(('Download and install UE5 Benchmark (optional)','install-ue5'))
             if not ok and plan and plan['weights'][3] and Path(plan['script']).is_file():
-                actions.append(('Prepare desktop dataset (prepare-all)','prepare'))
+                actions.append(('Prepare desktop dataset','prepare'))
             actions.extend([('Open configuration','config'),('Run system check again','repeat'),('Back','back')])
             if check_only and ok: actions.insert(0,('Done','back'))
             choice=self.menu(title,actions)
             if choice in (None,'back'): return
+            if choice=='backend':
+                self.desktop_backend()
+                continue
             if choice=='deps':
                 self.dependencies(preset)
                 continue
@@ -411,7 +427,7 @@ class UI:
                 if self.confirm('Test UE5 compatibility','One Vulkan run (about 2 minutes). Native uses fullscreen, a fixed resolution opens a window. Slow hardware may appear frozen. No perf or sudo. Requires vulkaninfo. The test replaces the previous result. Auto uses Xonotic alone if the test fails or averages below 15 FPS.'):
                     self.execute(['test-ue5'],approved=True)
             elif choice=='prepare':
-                self.execute(['bash',plan['script'],'prepare-all'],external=True)
+                self.execute(['prepare-desktop','--preset',preset])
             elif choice=='config': self.configure()
             elif choice=='review':
                 args=['all','--preset',preset]
@@ -487,10 +503,13 @@ class UI:
                  ('Resume profiling','resume'),('My profiles','profiles'),('Compare profiles','compare'),
                  ('System readiness','check'),('Manage dependencies','deps'),('Configuration','config'),('About AutoFDO','about'),('Exit','exit')]
         while True:
-            a=self.menu('Main menu',entries)
+            mode=os.environ.get('HC_DESKTOP_BACKEND','config')
+            options=entries[:1]+[('Desktop backend  |  '+mode,'backend')]+entries[1:]
+            a=self.menu('Main menu',options)
             if a in (None,'exit'): return
             try:
-                if a in ('guided','check'): self.guided_run(a=='check')
+                if a=='backend': self.desktop_backend()
+                elif a in ('guided','check'): self.guided_run(a=='check')
                 elif a=='advanced': self.advanced()
                 elif a=='deps': self.dependencies()
                 elif a in ('resume','profiles'):

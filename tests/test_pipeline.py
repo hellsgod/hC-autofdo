@@ -97,7 +97,7 @@ class PipelineTests(unittest.TestCase):
         (self.root/'config.conf').write_text(
             'LLVM_DIR="$BASE"\nPERF_EVENT=test\nPERF_EVENT_OPTION=-e\n'
             'GENERATE_SUBSYSTEM_STATS=false\nGENERATE_HTML_REPORT=false\n')
-        env = dict(os.environ, HC_AUTOFDO_INHIBITED='1')
+        env = dict(os.environ, HC_AUTOFDO_INHIBITED='1', XDG_SESSION_TYPE='wayland', WAYLAND_DISPLAY='wayland-0')
         subprocess.run([script,'all','--preset','development-release'],
                        cwd=self.root, env=env, check=True, capture_output=True, timeout=15)
         for label, names in [('development', {'kernel','llvm','schbench','desktop'}),

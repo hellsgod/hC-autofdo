@@ -66,6 +66,7 @@ class GuideTests(unittest.TestCase):
         self.ui.execute.assert_not_called()
 
     def test_config_and_second_profile(self):
+        self.enterContext(patch.dict(os.environ,WAYLAND_DISPLAY="wayland-0",XDG_SESSION_TYPE="wayland"))
         with (self.base/'config.conf').open('a') as f:
             f.write('DESKTOP_DURATION=600\nSCHBENCH_ARGS="-m 2 -r 60"\nGENERATE_HTML_REPORT=false\n')
         plan,_,_=guided.check(self.base,'development-release')

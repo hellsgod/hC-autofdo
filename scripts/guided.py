@@ -50,6 +50,8 @@ def check(base, preset):
         return None, False, proc.stdout.strip() or 'Check failed before configuration was loaded.'
     keys = ('script','desktop','gaming','args','html','subsystems','second','image')
     plan = dict(zip(keys, fields[:6]+fields[11:13]))
+    plan['backend']=next((s.split(': ',1)[1] for s in fields[-1].splitlines()
+                          if s.startswith('Desktop backend: ')), 'unknown')
     gaming_line = next((line for line in fields[-1].splitlines() if line.startswith('Gaming plan: ')), '')
     plan['ue5_note']=next((line for line in prefix.splitlines() if line.startswith('UE5 test: ')), '')
     plan['games'] = gaming_line.removeprefix('Gaming plan: ')
@@ -75,7 +77,7 @@ def advice(log):
         ('tc-build','Point TC_BUILD_DIR to the checkout containing build-llvm.py.'),
         ('Insufficient space','Free space on the indicated filesystem and recheck.'),
         ('python-dbus','Install python-dbus for automatic sleep prevention.'),
-        ('Wayland','Run from a KDE Plasma Wayland session.'),
+        ('Wayland','Open a terminal in a Wayland session. Plasma mode requires KDE Plasma.'),
         ('KWin scripting','Check the Plasma session and qdbus access.'),
         ('Missing xonotic-sdl','Gaming requires the Xonotic SDL client. See the installation options below.'),
         ('Missing schbench','Open Manage dependencies to install schbench or build it locally.'),
@@ -149,6 +151,10 @@ def review(preset, plan):
               'Desktop automation controls windows and the mouse.']
     if not weights[3]:
         lines.pop()
+    elif plan.get('backend')=='portable':
+        lines[-1]='Portable opens applications and scrolls internally without pointer control.'
+    if weights[3]:
+        lines.append('Desktop backend  '+plan.get('backend','unknown'))
     if weights[4]:
         if plan.get('ue5_note'):
             lines.append(plan['ue5_note'])

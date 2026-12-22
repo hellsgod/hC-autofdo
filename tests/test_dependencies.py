@@ -26,7 +26,7 @@ class Setup(unittest.TestCase):
         self.bin.mkdir()
         for name in ('bash','dirname','realpath','grep','flock','mkdir','chmod','cat','python3'):
             (self.bin/name).symlink_to(shutil.which(name))
-        self.env={'PATH':str(self.bin),'HOME':str(self.d),'XDG_CURRENT_DESKTOP':'GNOME'}
+        self.env={'HC_DESKTOP_BACKEND':'plasma','PATH':str(self.bin),'HOME':str(self.d),'XDG_CURRENT_DESKTOP':'GNOME'}
         self.config=self.d/'config.conf'
         self.log=self.d/'privileged'
         self.exe('sudo','echo "$@" >> privileged; exec "$@"')
@@ -55,6 +55,16 @@ esac""")
         r=self.cli('_dependencies','--preset',preset)
         self.assertEqual(r.returncode,0,r.stderr)
         return json.loads(r.stdout)
+
+    def test_portable_inventory(self):
+        self.env.update(HC_DESKTOP_BACKEND="auto",WAYLAND_DISPLAY="wayland-1",XDG_SESSION_TYPE="wayland")
+        r=self.inventory()
+        self.assertIn("Desktop backend  portable",r["text"])
+        self.assertTrue(r["prepare"].endswith("/portable-desktop.sh"))
+        for pkg in ("ydotool","kate","konsole","dolphin","python-gobject","qt6-tools","smartgit"):
+            self.assertNotIn(pkg,r["packages"])
+        for pkg in ("libreoffice-fresh","chromium","ffmpeg","mpv","vkmark","glmark2"):
+            self.assertIn(pkg,r["packages"])
 
     def test_scope(self):
         self.config.write_text('LLVM_DIR="$HOME/clang24"\n')

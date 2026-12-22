@@ -6,6 +6,9 @@
 # LLVM_DIR="$HOME/clang24" # Override the default system LLVM (/usr)
 # VMLINUX="$BASE/vmlinux.unstripped" # Exact unstripped image of the running kernel
 # EXPECTED_KERNEL_SUFFIX=-profile
+# DESKTOP_BACKEND=auto  # auto, plasma or portable (Wayland)
+# DESKTOP_IO_DIAGNOSTICS=false  # optional Portable VM and device measurements
+# DESKTOP_PORTABLE_MEDIA=hardware  # hardware, auto or software
 # DESKTOP_BROWSER=auto  # auto prefers Brave, then Chromium. Or select brave or chromium.
 # DESKTOP_ENABLE_BRAVE=false  # Skip browser activity for both browsers.
 # DESKTOP_ENABLE_SMARTGIT=true

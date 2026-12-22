@@ -110,6 +110,16 @@ def context(run, label):
             match = re.search(r'desktop-workload-v([0-9.]+)\.sh$', cfg.get('DESKTOP_SCRIPT', ''))
             if match:
                 result['DESKTOP_WORKLOAD_VERSION'] = match[1]
+        if result.get('DESKTOP_BACKEND') in (None,'','custom'):
+            if cfg.get('DESKTOP_INPUT_BACKEND')=='browser-js' and cfg.get('DESKTOP_KWIN_MODE')=='disabled':
+                result['DESKTOP_BACKEND']='portable'
+            elif re.search(r'desktop-workload-v[0-9.]+[.]sh$', cfg.get('DESKTOP_SCRIPT','')):
+                result['DESKTOP_BACKEND']='plasma'
+        result.pop('DESKTOP_PORTABLE_ROOT',None)
+        if result.get('DESKTOP_BACKEND')=='portable':
+            for key in list(result):
+                if key.startswith(('DESKTOP_ENABLE_', 'DESKTOP_MEDIA_', 'DESKTOP_VULKAN_', 'DESKTOP_OPENGL_', 'DESKTOP_GPU_')):
+                    del result[key]
     result['recording_preset'] = cfg.get('PRESET')
     result['merge_weights'] = weights or None
     result['configured_weights'] = {n: cfg.get('WEIGHT_'+n.upper(), '0' if n == 'gaming' and cfg else None) for n in WORKLOADS} if label not in INDIVIDUAL else None
@@ -175,6 +185,8 @@ def context_lines(ca, cb, la, lb, differences, statuses):
         value = ctx.get(key)
         return 'Unknown' if value is None else str(value)
     lines = ['Recording context differences (not controlled comparisons):']
+    if len({c.get('DESKTOP_BACKEND') for c in (ca,cb) if c.get('DESKTOP_BACKEND')})>1:
+        lines.append('Different desktop backends can change profile weights independently of kernel changes.')
     special = {'merge_weights', 'configured_weights', 'recording_quality'}
     for key in differences:
         if key not in special:

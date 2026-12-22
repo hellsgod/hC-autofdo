@@ -116,7 +116,38 @@ def inventory(env):
     prepare = None
     if 'desktop' in active:
         script = Path(env['DESKTOP_SCRIPT'])
-        if not script.is_file():
+        if env.get('DESKTOP_BACKEND')=='portable':
+            if env.get('HC_SESSION_ERROR'):
+                manual.append('Portable requires a Wayland session for recording.')
+            if sys.version_info < (3,11):
+                manual.append('Portable requires Python 3.11 or newer.')
+            for cmd,pkg in [('tar','tar'),('zstd','zstd'),('rg','ripgrep'),('curl','curl'),
+                            ('find','findutils'),('cmp','diffutils'),('mpv','mpv'),
+                            ('vkmark','vkmark'),('glmark2-wayland','glmark2'),
+                            ('stdbuf','coreutils'),('sort','coreutils'),('cp','coreutils'),
+                            ('mv','coreutils'),('mkdir','coreutils'),('head','coreutils'),('wc','coreutils')]:
+                program('Portable',cmd,pkg)
+            kind,cmd,options=browser_choice(dict(env,BRAVE_BIN=''))
+            check('Portable','Browser ('+kind.capitalize()+')',shutil.which(cmd),options)
+            if not flag('DESKTOP_ENABLE_BRAVE'):
+                manual.append('Portable needs DESKTOP_ENABLE_BRAVE=true for Brave or Chromium.')
+            lo=shutil.which('libreoffice') or shutil.which('soffice')
+            check('Portable','LibreOffice',lo,'libreoffice-fresh libreoffice-still')
+            folder=script.parent/'portable'
+            if not all((folder/name).is_file() for name in ('portable.py','office_uno.py','browser.js','documents/document.odt','documents/document.odg')):
+                manual.append('Restore the bundled Portable workload files.')
+            if lo:
+                check('Portable','Python UNO',any(succeeds(py,'-I',str(folder/'office_uno.py'),'--check')
+                      for py in dict.fromkeys(('/usr/bin/python3',sys.executable))),'',
+                      'Check LibreOffice and its matching system Python UNO bindings.')
+            data=Path(env['DESKTOP_PORTABLE_ROOT'])
+            files=['data/document.txt','data/blob-0000.bin','data/dir-63/file-63.txt','media/1080.mp4','media/2160.mp4']
+            if not (data/'.hc-workload-owned').is_file() or not all((data/f).is_file() and (data/f).stat().st_size for f in files):
+                manual.append('Prepare desktop dataset for Portable in '+str(data))
+                prepare=str(script)
+                if not all((data/f).is_file() for f in files[-2:]):
+                    program('Prepare dataset','ffmpeg')
+        elif not script.is_file():
             manual.append('Check DESKTOP_SCRIPT. The configured script is missing.')
         elif 'ENABLE_VULKAN' not in script.read_text(errors='replace'):
             manual.append('Custom desktop script. Check its dependencies manually.')
@@ -193,6 +224,8 @@ def inventory(env):
 def render(report):
     lines=['Package and setup check  |  '+os.environ.get('PRESET',''),
            'Run System readiness before profiling. This list does not test the kernel or hardware.']
+    if 'desktop' in os.environ.get('HC_WORKLOADS','').split():
+        lines.append('Desktop backend  '+os.environ.get('DESKTOP_BACKEND','unknown'))
     ready=sum(r[2]=='ready' for r in report['rows'])
     lines.append(f"{ready}/{len(report['rows'])} tools found  |  {len(report['packages'])} package suggestions  |  {len(report['manual'])} manual checks")
     if report['packages']:

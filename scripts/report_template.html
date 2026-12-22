@@ -328,6 +328,14 @@ function learn(){
 }
 const names=new Map([['schbench','Scheduler exercise'],['desktop','Desktop'],['kernel','Kernel build'],['llvm','LLVM build'],['gaming','Gaming'],['xonotic','Xonotic'],['ue5','UE5 Vulkan']]);
 function quality(p,c,compact=false){
+  if(c.DESKTOP_BACKEND){
+    el('h3','Desktop · '+c.DESKTOP_BACKEND,p);
+    if(c.DESKTOP_BACKEND==='portable'){
+      el('p','Browser scrolling, LibreOffice and local file activity without pointer automation.',p,'muted');
+      if(c.DESKTOP_IO_DIAGNOSTICS)el('p','I/O diagnostics · '+(c.DESKTOP_IO_DIAGNOSTICS==='true'?'enabled':'off'),p);
+      if(c.DESKTOP_AFTER_device_written_MiB!=null)el('p','Device writes · '+c.DESKTOP_AFTER_device_written_MiB+' MiB including other processes on this device.',p);
+    }
+  }
   if(c.GAMING_PLAN){
     el('h3',c.GAMING_PLAN==='mixed'?'Gaming · Xonotic + UE5':'Gaming · Xonotic only',p);
     el('p','Xonotic · '+c.GAMING_DURATION+' s · '+(String(c.XONOTIC_FPS)==='0'?'uncapped':c.XONOTIC_FPS+' FPS cap')+' · '+c.XONOTIC_QUALITY,p);
@@ -741,6 +749,8 @@ function render(){
   }
 const d=D.comparison,m=D.kind==='multi',contexts=m?d.runs.map(r=>r.context):[d.profile_a.context,d.profile_b.context];const sideTitle=i=>m?'Run '+(i+1):(i?'B · '+d.profile_b.label:'A · '+d.profile_a.label);
 if(tab==='Overview'){
+  const modes=[...new Set(contexts.map(c=>c.DESKTOP_BACKEND).filter(Boolean))];
+  if(modes.length>1)el('p','Different desktop backends ('+modes.join(', ')+') can change profile weights independently of kernel changes.',panel('Desktop comparison'));
   if(m)multiOverview(d);else pairOverview(d,D.overview);
 }
 else if(tab==='Recording')contexts.forEach((c,i)=>recording(panel(sideTitle(i)),c));else if(tab==='Workloads')contexts.forEach((c,i)=>weights(panel(sideTitle(i)),c));else if(tab==='Functions'){

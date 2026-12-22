@@ -5,8 +5,8 @@
 hC-AutoFDO records how your Linux kernel handles everyday tasks, games or large software builds. It creates a file that helps LLVM optimise the next kernel you build.
 
 > [!IMPORTANT]
-> **All built-in presets require an active KDE Plasma session on Wayland for recording.**
-> Every preset includes the desktop workload, which uses KWin to focus windows and position the pointer before scrolling. You can still analyse, merge and compare existing profiles and generate reports on other desktops.
+> **Recording with the supplied presets requires a graphical Wayland session.**
+> Auto selects Plasma on KDE and Portable on other Wayland desktops. [Choose a desktop backend](#desktop-backends) before checking dependencies. Analysis, merging, comparisons and reports also work without Wayland.
 
 **New to AutoFDO?** Start with [Guided profiling](#your-first-profiling-run) and choose **Balanced** for everyday use. Recording leaves your installed kernel unchanged. To use the result you need to build, install and boot a kernel with the generated profile.
 
@@ -57,7 +57,7 @@ Balanced and Interactive schedule about 35 minutes of activity by default. Gamin
 
 ### Can I use it?
 
-- **Which desktop do I need?** Log in to **KDE Plasma (Wayland)** and open a terminal in that session. All supplied presets include desktop automation using KWin. Installing KDE applications alone is insufficient. If the session is unsupported or cannot be identified, recording stops before any workload starts. You can still analyse, merge, compare and report existing profiles. Resume checks the session only when the desktop recording is still pending.
+- **Which desktop do I need?** Open a terminal in your Wayland session. Plasma uses KWin and pointer control. Portable opens real applications and scrolls inside them. Resume checks the desktop session only when desktop recording is pending.
 - **Do I need linux-hC?** No. You need a compatible profiling kernel, hardware branch sampling and the exact unstripped kernel image with debug information. A distribution kernel is usable only if those requirements are met. Check [requirements](#requirements-and-dependencies) before starting.
 - **What is the kernel image for?** `vmlinux.unstripped` connects recorded addresses to kernel code. Its Build ID must match the running build. Even another build with the same version string can differ.
 - **Do I need root?** Start as your regular user. Recording requests sudo for temporary profiling permissions and, by default, [CPU idle polling control](#cpu-idle-polling). The [recording safeguards](#automatic-run-inhibition) also request sleep prevention.
@@ -84,14 +84,14 @@ I am making the tool available as a standalone project because it may also be us
 - Multiple final profiles from the same recordings.
 - Automatic recording quality analysis and per-profile summaries.
 - Build-ID validation, run snapshots and resumable profiling sessions.
-- A standalone desktop workload for interactive Linux desktop simulation, with targeted window activation and configurable mouse positioning.
+- Two desktop backends with shared files and media, automatic selection and a manual override.
 - Automatic sleep, screen-lock and display inhibition during profiling runs.
 - Function and source-tree subsystem analysis, pairwise comparisons and multi-run stability analysis.
 - Self-contained offline HTML reports and an optional interactive terminal interface (TUI).
 
 ## Scope
 
-I develop this tool primarily for my personal use on Arch Linux (x86-64). It should also work on other Arch-based distributions such as CachyOS and EndeavourOS. I develop and test the desktop workload on KDE Plasma under Wayland. Supporting other desktop environments is outside the scope of this project. Contributions and personal adaptations are welcome.
+I develop and test hC-AutoFDO primarily on Arch Linux (x86-64) with KDE Plasma on Wayland. Portable avoids compositor-specific automation. Application behaviour and graphics support can vary across Wayland sessions. Contributions and personal adaptations are welcome.
 
 I intend to keep the project focused on my own profiling needs rather than turn it into a universal profiling framework or a general support platform. The supplied presets are starting points based on different usage patterns, not claims of optimal performance for every system.
 
@@ -104,10 +104,10 @@ I intend to keep the project focused on my own profiling needs rather than turn 
 5. If using the desktop workload, prepare its synthetic data:
 
    ```sh
-   ./workloads/desktop-workload-v1.2.0.sh prepare-all
+   ./autofdo.sh prepare-desktop
    ```
 
-Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave the desktop session unlocked and unattended during desktop recording: the workload controls mouse input and windows. Building the final AutoFDO kernel, installing it and rebooting are not automated.
+Run as a normal user with sudo access for profiling. Recording commands automatically request [run inhibition](#automatic-run-inhibition). Leave your session unlocked and unattended. Plasma controls the pointer and windows. Both backends open applications. Building the final AutoFDO kernel, installing it and rebooting are manual steps.
 
 ### Preparing for comparable runs
 
@@ -149,7 +149,7 @@ Start with **Manage dependencies** in the main menu and choose the preset you in
 1. Read the summary. **Available from configured repositories** lists missing tools with packages offered by your local pacman databases. **Manual checks** covers paths, session requirements, services and software that cannot be installed automatically. Scroll down to see the individual checks.
 2. Choose **Review and install all missing packages** or **Select packages to install**. Use Space to mark packages and Enter to review. Optional UE5 tools are labelled when offered. Xonotic is only required for Gaming.
 3. Check the exact command. Type `y` to continue to `sudo pacman -S --needed`, then review pacman's own package list and size. Declining the first prompt leaves packages unchanged. Only the package transaction needs sudo.
-4. Review the updated list. **Open configuration** lets you correct paths or disable unused applications. **Prepare desktop dataset** is a separate action. The bundled `prepare-all` creates the complete dataset, so it may need Git and FFmpeg even with individual activities disabled.
+4. Review the updated list. **Open configuration** lets you correct paths or disable unused applications. **Prepare desktop dataset** is a separate action. Plasma preparation may require Git and FFmpeg even with individual activities disabled. Portable reuses the base dataset and videos and skips the Plasma application dataset.
 5. Return to **System readiness** for the full preflight. Guided profiling automatically repeats its check when you return. Recording always requires a separate action.
 
 The manager never updates the repository databases or the system, runs AUR helpers, starts services, changes drivers or downloads UE5. It uses the package sources configured on your machine. If pacman or sudo is unavailable, you can still review the list and install tools manually. Your PKGBUILD or tc-build checkout may have additional requirements. A custom LLVM directory is checked directly. Missing binaries there require checking `LLVM_DIR`. The default is now `LLVM_DIR="/usr"`. If you previously relied on the old default, set `LLVM_DIR="$HOME/clang24"` in `config.conf` before your next recording. Existing run snapshots keep their saved paths.
@@ -560,7 +560,46 @@ retain their original precision. Wide tables scroll horizontally.
 
 Percentage columns use (%) labels and multi-run stability tables show individual sortable run shares.
 
+### Desktop backends
+
+In the TUI, choose **Desktop backend** before **Manage dependencies** or **Guided profiling**. This choice lasts for the current TUI session. Set `DESKTOP_BACKEND` in `config.conf` for a persistent choice.
+
+| Setting | Behaviour for new recordings |
+|---|---|
+| `auto` (default) | Select Plasma when KDE is detected and Portable on other Wayland desktops. Missing Plasma tools trigger a readiness error. |
+| `plasma` | Use the original KDE Plasma Wayland workflow with KWin, ydotool and window targeting. |
+| `portable` | Run Portable Desktop v0.5.3 on Wayland, including KDE. No KWin, ydotool, synthetic mouse input or scripted focus changes are needed. |
+
+To try Portable on KDE from a terminal, use the following commands in the same shell. Run the last command only when ready to record.
+
+```sh
+export HC_DESKTOP_BACKEND=portable
+./autofdo.sh prepare-desktop
+./autofdo.sh check --preset balanced
+./autofdo.sh all --preset balanced
+unset HC_DESKTOP_BACKEND
+```
+
+The environment override takes precedence over the configuration. A custom `DESKTOP_SCRIPT` keeps its own workflow. Resume uses the backend and workload files saved at recording time. Keep the dataset available at its saved location. Older built-in Plasma runs continue to use Plasma. Comparing different backends can reveal differences in the activity mix. For kernel comparisons, keep the backend, browser, media mode and sampling period consistent.
+
+#### Portable activity and timing
+
+One cycle includes browser scrolling, Writer and Draw page changes through UNO, two text documents in Writer, shell commands in a pseudo-terminal, 1080p and 2160p playback, Vulkan and OpenGL. File copying, compression, extraction, metadata queries, memory mapping and loopback transfers run in the background. Each of the five file rounds includes five navigation passes. The browser pauses while other foreground tasks run.
+
+- `DESKTOP_DURATION` sets planned activity in seconds, rounded up to full 300-second cycles. The default 1800 seconds gives six cycles plus startup and transitions. Use 300 for a single cycle.
+- Keep `DESKTOP_ENABLE_BRAVE=true`. Use `DESKTOP_BROWSER=auto`, `brave` or `chromium`. Portable looks for the installed browser on PATH. The other Plasma application switches, KWin settings and pointer targets apply only to Plasma.
+- `DESKTOP_PORTABLE_MEDIA=hardware` requires hardware decoding. Use `auto` to allow fallback or `software` for CPU decoding. Both GPU benchmarks still run.
+- `PERIOD_DESKTOP` and preset merge weights apply to both backends. Each recording produces one desktop profile.
+
+#### Portable diagnostics
+
+The default `DESKTOP_IO_DIAGNOSTICS=false` skips the additional VM and device reads during file activity. With `true`, the file worker and controller read counters at phase boundaries. This adds some work without a polling loop. Device counters can include unrelated processes. The usual desktop context is collected outside perf.
+
+Look in `runs/<run>/portable-results/<session>/summary.json` for cycles, UNO confirmations, navigation counts, warnings and any enabled I/O measurements. The temporary files live under `~/.local/share/hc-desktop-workload/portable/` by default. Indexing and other background programs can affect the profile. Check paths and logs before sharing a run.
+
 ### Standalone desktop workload
+
+The following standalone commands and pointer controls apply to Plasma.
 
 I developed the desktop workload to capture kernel activity beyond compilation and synthetic scheduler tests. It simulates interactive usage through file operations, compression, application launches, window and input activity, browser and office workloads, local network transfers, media playback and graphics workloads. It can also be run independently of AutoFDO.
 
@@ -769,7 +808,7 @@ I have chosen the following hardware guidelines as a practical baseline for the 
 | Memory | 16 GiB | 32 GiB or more |
 | Storage | SSD | NVMe SSD |
 | PMU | Supported hardware branch-stack sampling | Supported AMD or Intel branch-stack sampling |
-| Desktop environment | KDE Plasma (Wayland) | KDE Plasma (Wayland) |
+| Desktop environment | Wayland with Plasma or Portable | Wayland with Plasma or Portable |
 | Graphics | Hardware-accelerated OpenGL | Hardware-accelerated OpenGL and Vulkan |
 
 For `development` and `development-release`, at least 32 GiB of RAM is recommended. Actual memory requirements depend on the kernel configuration, debug information, LTO and build parallelism.
@@ -793,7 +832,7 @@ Ensure the directory is on a disk-backed filesystem and has sufficient free spac
 Example Arch Linux package names:
 
 ```sh
-sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus python-gobject binutils perf sudo git
+sudo pacman -S --needed bash coreutils findutils grep sed gawk util-linux procps-ng python python-dbus binutils perf sudo git
 ```
 
 `python-dbus` is required for automatic run inhibition. `python-gobject` provides Gio and GLib for desktop workload v1.2.0 whenever KWin and application automation are enabled.
@@ -819,6 +858,16 @@ The kernel workload expects a clean packaging source directory containing the PK
 The LLVM workload requires a [tc-build](https://github.com/ClangBuiltLinux/tc-build) checkout containing `build-llvm.py`. It uses kernel-defconfig PGO, ThinLTO and the X86 target. Ensure that it performs a real build and that its benchmark installation does not overlap your active LLVM toolchain.
 
 ### Desktop workload
+
+#### Portable
+
+```sh
+sudo pacman -S --needed python tar zstd ripgrep diffutils libreoffice-fresh curl ffmpeg mpv vkmark glmark2
+```
+
+Use Python 3.11 or newer with matching LibreOffice UNO bindings and either Brave or Chromium. The dependency manager can offer Chromium when needed. FFmpeg prepares missing videos. Check Wayland and graphics driver support before recording. Optional UE5 native resolution detection still uses KDE tools.
+
+#### Plasma
 
 ```sh
 sudo pacman -S --needed python python-dbus python-gobject git tar zstd ripgrep dbus qt6-tools dolphin kate konsole ydotool libreoffice-fresh curl ffmpeg mpv vkmark glmark2
@@ -864,6 +913,9 @@ Important settings:
 | `DISABLE_IDLE_POLLING` | Temporarily disable CPUidle POLL for new recordings (default `true`). Set `false` to preserve your current settings. |
 | `GENERATE_SUBSYSTEM_STATS`, `GENERATE_HTML_REPORT` | Enable automatic subsystem analysis and HTML reports (both enabled by default). |
 | `DESKTOP_DURATION`, `GAMING_DURATION` | Workload durations in seconds (1800 for desktop, 1200 for Xonotic alone). |
+| `DESKTOP_BACKEND` | Select `auto`, `plasma` or `portable` for new recordings. |
+| `DESKTOP_IO_DIAGNOSTICS` | Enable extra Portable file activity counters (default `false`). |
+| `DESKTOP_PORTABLE_MEDIA` | Choose `hardware` (default), `auto` or `software` for Portable video decoding. |
 | `DESKTOP_KWIN_MODE` | Reuse the KWin script (`persistent`, default) or load it per action (`legacy`). |
 | `DESKTOP_INPUT_BACKEND` | Choose `auto`, `socket` or `cli` for desktop mouse input. |
 | `SCROLL_TARGET_*` | Per-application pointer targets; see [Targeted desktop input](#targeted-desktop-input). |

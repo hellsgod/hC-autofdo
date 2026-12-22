@@ -29,10 +29,14 @@ record_workload() {
   read -r -a args <<< "$SCHBENCH_ARGS"
   "${cmd[@]}" "$binary" "${args[@]}";;
  desktop)
+  if [[ ${DESKTOP_BACKEND:-} == portable ]]; then
+   portable_action run "${cmd[@]}" || return 1
+  else
   local browser_bin=${BRAVE_BIN:-} browser_enabled=$DESKTOP_ENABLE_BRAVE
   if [[ ${DESKTOP_BROWSER:-} == chromium && ${browser_bin##*/} != chromium ]]; then browser_bin=chromium; fi
   if [[ ${DESKTOP_BROWSER:-} == disabled ]]; then browser_enabled=false; fi
-  DESKTOP_BROWSER="${DESKTOP_BROWSER:-brave}" BRAVE_BIN="$browser_bin" DESKTOP_KWIN_MODE="$DESKTOP_KWIN_MODE" DESKTOP_INPUT_BACKEND="$DESKTOP_INPUT_BACKEND" SCROLL_TARGET_BRAVE="${SCROLL_TARGET_BRAVE:-55:60}" SCROLL_TARGET_DOLPHIN="${SCROLL_TARGET_DOLPHIN:-65:60}" SCROLL_TARGET_KATE="${SCROLL_TARGET_KATE:-60:55}" SCROLL_TARGET_WRITER="${SCROLL_TARGET_WRITER:-50:55}" SCROLL_TARGET_DRAW="${SCROLL_TARGET_DRAW:-45:55}" SCROLL_TARGET_SMARTGIT="${SCROLL_TARGET_SMARTGIT:-50:30}" ENABLE_VULKAN="$DESKTOP_ENABLE_VULKAN" ENABLE_OPENGL="$DESKTOP_ENABLE_OPENGL" VULKAN_SECONDS="$DESKTOP_VULKAN_SECONDS" OPENGL_SECONDS="$DESKTOP_OPENGL_SECONDS" GPU_RESOLUTION="$DESKTOP_GPU_RESOLUTION" ENABLE_NETWORK="$DESKTOP_ENABLE_NETWORK" ENABLE_MEDIA="$DESKTOP_ENABLE_MEDIA" ENABLE_PERSISTENT="$DESKTOP_ENABLE_PERSISTENT" MEDIA_SECONDS="$DESKTOP_MEDIA_SECONDS" MEDIA_HWDEC="$DESKTOP_MEDIA_HWDEC" ENABLE_SMARTGIT="$DESKTOP_ENABLE_SMARTGIT" ENABLE_BRAVE="$browser_enabled" ENABLE_WRITER="$DESKTOP_ENABLE_WRITER" ENABLE_DRAW="$DESKTOP_ENABLE_DRAW" DURATION="$DESKTOP_DURATION" "${cmd[@]}" bash "$DESKTOP_SCRIPT" run;;
+  DESKTOP_BROWSER="${DESKTOP_BROWSER:-brave}" BRAVE_BIN="$browser_bin" DESKTOP_KWIN_MODE="$DESKTOP_KWIN_MODE" DESKTOP_INPUT_BACKEND="$DESKTOP_INPUT_BACKEND" SCROLL_TARGET_BRAVE="${SCROLL_TARGET_BRAVE:-55:60}" SCROLL_TARGET_DOLPHIN="${SCROLL_TARGET_DOLPHIN:-65:60}" SCROLL_TARGET_KATE="${SCROLL_TARGET_KATE:-60:55}" SCROLL_TARGET_WRITER="${SCROLL_TARGET_WRITER:-50:55}" SCROLL_TARGET_DRAW="${SCROLL_TARGET_DRAW:-45:55}" SCROLL_TARGET_SMARTGIT="${SCROLL_TARGET_SMARTGIT:-50:30}" ENABLE_VULKAN="$DESKTOP_ENABLE_VULKAN" ENABLE_OPENGL="$DESKTOP_ENABLE_OPENGL" VULKAN_SECONDS="$DESKTOP_VULKAN_SECONDS" OPENGL_SECONDS="$DESKTOP_OPENGL_SECONDS" GPU_RESOLUTION="$DESKTOP_GPU_RESOLUTION" ENABLE_NETWORK="$DESKTOP_ENABLE_NETWORK" ENABLE_MEDIA="$DESKTOP_ENABLE_MEDIA" ENABLE_PERSISTENT="$DESKTOP_ENABLE_PERSISTENT" MEDIA_SECONDS="$DESKTOP_MEDIA_SECONDS" MEDIA_HWDEC="$DESKTOP_MEDIA_HWDEC" ENABLE_SMARTGIT="$DESKTOP_ENABLE_SMARTGIT" ENABLE_BRAVE="$browser_enabled" ENABLE_WRITER="$DESKTOP_ENABLE_WRITER" ENABLE_DRAW="$DESKTOP_ENABLE_DRAW" DURATION="$DESKTOP_DURATION" "${cmd[@]}" bash "$DESKTOP_SCRIPT" run
+  fi;;
  gaming)
   local marker="$RUN/logs/gaming-complete"
   rm -f -- "$marker"
@@ -43,11 +47,10 @@ record_workload() {
 }
 
 # Check the session running the built-in desktop workload, not installed packages.
-desktop_session_check(){
- local desktop=${XDG_CURRENT_DESKTOP:-} session=${XDG_SESSION_TYPE:-} name
- local plasma=false
- # Keep the existing contract for user-supplied workload scripts.
- [[ -f $DESKTOP_SCRIPT ]] && grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT" || return 0
+desktop_detect(){
+ local name
+ desktop=${XDG_CURRENT_DESKTOP:-}
+ plasma=false
  if [[ -n $desktop ]]; then
   case ":${desktop,,}:" in *:kde:*|*:plasma:*) plasma=true;; esac
  elif [[ ${KDE_FULL_SESSION:-} == true || -n ${KDE_SESSION_VERSION:-} ]]; then
@@ -58,6 +61,47 @@ desktop_session_check(){
   desktop=${name##*/}
   case ${desktop,,} in kde|plasma|plasmawayland|plasma-wayland) plasma=true;; esac
  fi
+}
+
+desktop_resolve(){
+ local desktop plasma
+ desktop_detect
+ DESKTOP_BACKEND=${HC_DESKTOP_BACKEND:-$DESKTOP_BACKEND}
+ case $DESKTOP_BACKEND in auto|portable|plasma) ;; *) die 'Set DESKTOP_BACKEND to auto, plasma or portable';; esac
+ if [[ $DESKTOP_SCRIPT != "$BASE/workloads/desktop-workload-v1.2.0.sh" ]]; then
+  DESKTOP_BACKEND=custom
+  return
+ fi
+ if [[ $DESKTOP_BACKEND == auto ]]; then
+  if [[ $plasma == true ]]; then DESKTOP_BACKEND=plasma; else DESKTOP_BACKEND=portable; fi
+ fi
+ if [[ $DESKTOP_BACKEND == portable ]]; then
+  DESKTOP_SCRIPT="$BASE/workloads/portable-desktop.sh"
+  DESKTOP_PORTABLE_ROOT=${WORKDIR:-$HOME/.local/share/hc-desktop-workload}
+  [[ $DESKTOP_PORTABLE_ROOT == /* ]] || die 'Use an absolute WORKDIR for Portable'
+  [[ $DESKTOP_DURATION =~ ^[1-9][0-9]{0,7}$ ]] || die 'Invalid DESKTOP_DURATION'
+  DESKTOP_DURATION=$(( (DESKTOP_DURATION+299)/300*300 ))
+  DESKTOP_INPUT_BACKEND=browser-js
+  DESKTOP_KWIN_MODE=disabled
+ fi
+}
+
+portable_action(){
+ local action=$1
+ shift
+ WORKDIR="$DESKTOP_PORTABLE_ROOT" DESKTOP_BROWSER="$DESKTOP_BROWSER" DESKTOP_DURATION="$DESKTOP_DURATION" \
+ DESKTOP_IO_DIAGNOSTICS="$DESKTOP_IO_DIAGNOSTICS" DESKTOP_PORTABLE_MEDIA="$DESKTOP_PORTABLE_MEDIA" \
+ "$@" bash "$DESKTOP_SCRIPT" "$action"
+}
+
+desktop_session_check(){
+ local desktop plasma session=${XDG_SESSION_TYPE:-}
+ if [[ ${DESKTOP_BACKEND:-} == portable ]]; then
+  [[ -n ${WAYLAND_DISPLAY:-} && ( -z $session || ${session,,} == wayland ) ]] || die 'Portable requires an active Wayland session.'
+  return
+ fi
+ [[ -f $DESKTOP_SCRIPT ]] && grep -q ENABLE_VULKAN "$DESKTOP_SCRIPT" || return 0
+ desktop_detect
  if [[ $plasma != true || -z ${WAYLAND_DISPLAY:-} || ( -n $session && ${session,,} != wayland ) ]]; then
   printf 'Desktop detected: %s | Session: %s | Wayland display: %s\n' "${desktop:-unknown}" "${session:-unknown}" "${WAYLAND_DISPLAY:-none}" >&2
   die 'KDE Plasma (Wayland) required. The desktop workload uses KWin to control windows. Recording has not started. Log in to Plasma (Wayland), open a terminal there and try again.'

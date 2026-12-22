@@ -55,6 +55,22 @@ def completed(log):
     return result
 
 
+def after(run):
+    values=completed(run/'logs/record-desktop.log')
+    reports=sorted((run/'portable-results').glob('*/summary.json'))
+    if not reports:
+        return values
+    s=json.loads(reports[-1].read_text())
+    values.update(duration_s=s['elapsed_s'],cycles=s['cycles'],
+                  navigation_passes=s['navigation_stats']['passes'],
+                  uno_confirmed=s['uno_stats']['confirmed'])
+    io=s.get('io_diagnostics',{})
+    total=io.get('device_bytes_written')
+    if isinstance(total,int):
+        values['device_written_MiB']=round(total/1048576,2)
+    return values
+
+
 def save(run, phase, data):
     path = run/'analysis'/f'desktop-{phase}.json'
     tmp = path.with_suffix('.json.partial')
@@ -71,4 +87,4 @@ if __name__ == '__main__':
     if sys.argv[2] == 'before':
         save(run, 'before', snapshot(Path(sys.argv[3])))
     else:
-        save(run, 'after', completed(run/'logs/record-desktop.log'))
+        save(run, 'after', after(run))

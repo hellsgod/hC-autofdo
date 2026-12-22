@@ -49,6 +49,8 @@ def context_report(contexts, label, differences, statuses):
         return 'Unknown' if v is None else str(v)
     rows = [[k, *[scalar(c,k) for c in contexts]] for k in differences if k not in special]
     lines = ['Recording context differences (not controlled comparisons):']
+    if len({c.get('DESKTOP_BACKEND') for c in contexts if c.get('DESKTOP_BACKEND')})>1:
+        lines.append('Different desktop backends can change profile weights independently of kernel changes.')
     lines += table(headers, rows) if rows else ['None among scalar fields']
     lines += ['', 'Original recording preset and configured weights (run snapshot; not analyzed profile weights):']
     rows = [['Recording preset', *[scalar(c,'recording_preset') for c in contexts]]]
